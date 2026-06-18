@@ -1,0 +1,42 @@
+# mpc
+receding: 10
+step_time: 0.1
+ref_speed: 6   # 场地变大，巡航参考速度从 4 提高到 6
+device: 'cpu'
+time_print: True
+collision_threshold: -1.0
+
+# robot
+robot:
+  kinematics: 'diff'
+  max_speed: [8, 3]
+  max_acce: [8, 3]
+  vertices: [[2.0, 0.0], [1.0, 1.2], [-2.0, 1.2], [-2.0, -1.2], [1.0, -1.2]]
+
+# initial path
+ipath:
+  # 将路径点散布到 120x120 的地图中，引导船走一个"之"字形
+  waypoints: [[30, 80, -1.57], [90, 80, -1], [70, 40, 2], [30, 30, -2], [90, 20, 3]]
+  curve_style: 'line'
+  min_radius: 4.0
+  loop: False
+  arrive_threshold: 0.1       # 恢复到原始值
+  close_threshold: 0.1        # 恢复到原始值
+  ind_range: 10               # 恢复到原始值
+  arrive_index_threshold: 1   # 恢复到原始值
+
+# proximal alternating minimization network
+pan:
+  iter_num: 2
+  dune_max_num: 100
+  nrmp_max_num: 10            # 恢复到原始值
+  iter_threshold: 0.1         # 恢复到原始值
+  dune_checkpoint: '/home/lee/NeuPAN/example/dune_train/model/usv_diff_model/model_5000.pth'
+
+# adjust parameters (软约束避障)
+adjust:
+  q_s: 0.5                    # 路径追踪权重（与副本一致）
+  p_u: 1.0                    # 提高控制输入权重（从0.3到1.0，与副本一致）
+  eta: 10.0                   # 惩罚系数（与副本一致）
+  d_max: 1.0                  # 最大约束距离（与副本一致）
+  d_min: 0.1                  # 最小约束距离（与副本一致）

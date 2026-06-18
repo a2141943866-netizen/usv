@@ -1,0 +1,27 @@
+# dune_train_50cm.yaml
+receding: 10
+step_time: 0.1
+ref_speed: 2.0  # 训练时参考速度可以稍微调小点
+
+robot:
+  kinematics: 'diff'
+  # 换上 50cm 船体的真实顶点！
+  vertices: [[0.25, 0.0], [0.125, 0.15], [-0.25, 0.15], [-0.25, -0.15], [0.125, -0.15]]
+
+pan:
+  dune_max_num: 100
+  nrmp_max_num: 10
+
+train:
+  # 这将决定训练好的模型保存在哪个文件夹
+  model_name: 'usv_50cm_model'
+  data_size: 100000
+  # 训练数据的采样范围，对于 50cm 的小船，不用采太远，[-15, 15] 足够了，能让近距离精度更高
+  data_range: [-15, -15, 15, 15] 
+  batch_size: 256
+  epoch: 5000
+  valid_freq: 100
+  save_freq: 500
+  lr: 0.0001
+  lr_decay: 0.5
+  decay_freq: 1500

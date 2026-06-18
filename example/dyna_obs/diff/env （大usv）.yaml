@@ -1,0 +1,91 @@
+world:
+  height: 120   # 放大地图高度
+  width: 120    # 放大地图宽度
+  step_time: 0.1
+  sample_time: 0.1
+  offset: [5, 5]
+  collision_mode: 'unobstructed'  
+  control_mode: 'auto'  
+
+robot:
+  - kinematics: {name: 'diff'} 
+    shape: {name: 'polygon', vertices: [[2.0, 0.0], [1.0, 1.2], [-2.0, 1.2], [-2.0, -1.2], [1.0, -1.2]]}
+    state: [20, 100, -1.57]  # 起点放到左上角，船头朝下
+    goal: [100, 20, 0]       # 终点放到右下角
+    vel_min: [-8, -3.14]
+    vel_max: [8, 3.14]
+    goal_threshold: 0.4
+    plot:
+      show_goal: False
+      show_trail: True
+
+    sensors: 
+      - type: 'lidar2d'
+        range_min: 0
+        range_max: 40   # 场地变大，雷达视距从 20 增加到 40 米
+        angle_range: 3.1415926
+        number: 100
+        noise: False
+      
+obstacle:
+  - number: 10
+    distribution: {name: 'random', range_low: [20, 20, -3.14], range_high: [100, 100, 3.14]}
+    kinematics: {name: 'diff'}
+    
+    # 【修改】：物理船体形状 - 典型船形多边形（5个顶点）
+    shape: {
+      name: 'polygon',
+      vertices: [[2.0, 0.0], [1.0, 1.2], [-2.0, 1.2], [-2.0, -1.2], [1.0, -1.2]]
+    }
+
+    behavior: 
+      - {name: 'rvo', range_low: [20, 20, -3.14], range_high: [100, 100, 3.14], wander: True, vxmax: 1.0, vymax: 1.0}
+    # ... 下面保持不变 ...
+      
+  # ==========================================
+  # 下面的 8 个静态障碍物 (红点) 保持你原本的代码完全不变
+  - number: 1
+    shape: [{name: 'circle', radius: 1.5}]
+    state: [24, 90] # 估计的红点坐标 [x, y] 米
+# ... (省略后面的静态障碍物代码)
+      
+  - number: 1
+    shape: [{name: 'circle', radius: 1.5}]
+    state: [24, 90] # 估计的红点坐标 [x, y] 米
+    vel_max: [0.0, 0.0]
+    plot: {show_goal: False, show_arrow: False}
+  - number: 1
+    shape: [{name: 'circle', radius: 1.5}]
+    state: [48,85] # 估计的红点坐标 [x, y] 米
+    vel_max: [0.0, 0.0]
+    plot: {show_goal: False, show_arrow: False}
+  - number: 1
+    shape: [{name: 'circle', radius: 1.5}]
+    state: [48, 75] # 估计的红点坐标 [x, y] 米
+    vel_max: [0.0, 0.0]
+    plot: {show_goal: False, show_arrow: False} 
+  - number: 1
+    shape: [{name: 'circle', radius: 3.5}]
+    state: [50, 80] # 估计的红点坐标 [x, y] 米
+    vel_max: [0.0, 0.0]
+    plot: {show_goal: False, show_arrow: False} 
+  - number: 1
+    shape: [{name: 'circle', radius: 1.5}]
+    state: [70, 80] # 估计的红点坐标 [x, y] 米
+    vel_max: [0.0, 0.0]
+    plot: {show_goal: False, show_arrow: False}
+  - number: 1
+    shape: [{name: 'circle', radius: 1.5}]
+    state: [76, 58] # 估计的红点坐标 [x, y] 米
+    vel_max: [0.0, 0.0]
+    plot: {show_goal: False, show_arrow: False}
+  - number: 1
+    shape: [{name: 'circle', radius: 2.5}]
+    state: [78, 56] # 估计的红点坐标 [x, y] 米
+    vel_max: [0.0, 0.0]
+    plot: {show_goal: False, show_arrow: False}
+  - number: 1
+    shape: [{name: 'circle', radius: 1.5}]
+    state: [82, 55] # 估计的红点坐标 [x, y] 米
+    vel_max: [0.0, 0.0]
+    plot: {show_goal: False, show_arrow: False}

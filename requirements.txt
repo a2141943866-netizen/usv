@@ -1,0 +1,20 @@
+# 基础与工具库
+numpy>=1.26.0
+scipy
+matplotlib
+pyyaml
+rich
+setuptools
+
+# 机器学习与优化库
+scikit-learn
+torch
+cvxpy
+cvxpylayers
+ecos
+
+# 控制与仿真特定库
+gctl==1.2
+ir-sim>=2.4.0
+
+

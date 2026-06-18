@@ -1,0 +1,38 @@
+# Python
+__pycache__/
+*.py[cod]
+*.so
+*.egg-info/
+dist/
+build/
+*.egg
+
+# Virtual environment
+venv/
+
+# Colcon (ROS 2) build artifacts
+install/
+log/
+
+# Model checkpoints (too large for git)
+*.pth
+!example/dune_train/model/usv_diff_model/model_5000.pth
+
+# IDEs
+.vscode/
+.idea/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Temporary files
+/tmp/
+temp_*.yaml
+eval_result_*.json
+
+# Settings
+settings.local.json
+
+# Jupyter
+.ipynb_checkpoints/

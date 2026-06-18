@@ -1,0 +1,62 @@
+# NeuPAN 3-DOF planner configuration for the Gazebo WAM-V USV
+# state: [x, y, psi, u, v, r]; control: [T_left, T_right] (N)
+
+# mpc
+receding: 15        # 1.5s 预测视野，过短会削弱绕障能力
+step_time: 0.1
+ref_speed: 2.0          # 巡航参考纵向速度 (m/s)
+device: 'cpu'
+time_print: False
+# negative => never hard-stop on proximity. A hard stop is fatal in dynamic
+# encounters (the boat freezes while a target keeps closing); instead NeuPAN
+# keeps optimizing and maneuvers clear every cycle.
+collision_threshold: -1.0
+
+# robot (usv 3-DOF dynamic model, parameters identified from wamv.sdf)
+robot:
+  kinematics: 'usv'
+  # 船体凸包顶点，必须与 DUNE 训练时 (usv_diff_model) 保持一致
+  vertices: [[2.0, 0.0], [1.0, 1.2], [-2.0, 1.2], [-2.0, -1.2], [1.0, -1.2]]
+  # 状态界: [最大纵向速度 m/s, 最大艏摇角速度 rad/s]
+  max_speed: [3.0, 0.8]
+  # ---- 水动力参数 (来自 gz-sim Hydrodynamics / inertial 插件) ----
+  mass: 130.0
+  inertia_z: 400.0
+  added_mass: [-4.876161, -126.324739, -33.46]     # X_du, Y_dv, N_dr
+  quad_damping: [-6.2282, -601.27, -632.698957]    # X_u|u|, Y_v|v|, N_r|r|
+  linear_damping: [0.0, 0.0, 0.0]
+  thruster_arm: 1.027135                            # 推进器到中线距离 (m)
+  # ---- 推力约束 (物理上限 2353N，规划上限收紧以保持线性化有效) ----
+  max_thrust: [500.0, 500.0]        # N
+  max_thrust_rate: [1000.0, 1000.0] # N/s
+  w_thrust: 0.05                    # 归一化推力正则权重
+  name: 'usv_diff_model'
+
+# initial path (会被 ROS 节点的 /goal_pose 动态覆盖)
+ipath:
+  waypoints: [[0.0, 0.0, 0.0], [30.0, 0.0, 0.0]]
+  curve_style: 'line'
+  min_radius: 0.0
+  loop: False
+  arrive_threshold: 1.5
+  close_threshold: 0.1
+  ind_range: 10
+  arrive_index_threshold: 1
+
+# proximal alternating minimization network
+pan:
+  iter_num: 2
+  dune_max_num: 100
+  nrmp_max_num: 10
+  iter_threshold: 0.1
+  dune_checkpoint: '/home/lee/gazebo_pro/example/dune_train/model/usv_diff_model/model_5000.pth'
+
+# adjust parameters
+adjust:
+  q_s: 1.0
+  p_u: 1.0
+  eta: 10.0
+  d_max: 2.0        # 期望净空：从 1m 增大到 2m，对动态会遇更早更宽地偏离
+  d_min: 0.1
+  ro_obs: 400
+  solver: 'ECOS'

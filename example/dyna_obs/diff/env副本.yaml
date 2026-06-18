@@ -1,0 +1,96 @@
+world:
+  height: 30    # 缩小地图高度为 30米
+  width: 30     # 缩小地图宽度为 30米
+  step_time: 0.1
+  sample_time: 0.1
+  offset: [2, 2]
+  collision_mode: 'unobstructed'  
+  control_mode: 'auto'  
+
+robot:
+  - kinematics: {name: 'diff'}
+    shape: {name: 'polygon', vertices: [[0.25, 0.0], [0.125, 0.15], [-0.25, 0.15], [-0.25, -0.15], [0.125, -0.15]]}
+    state: [5, 25, -1.57]    # 起点等比缩小到左上角
+    goal: [25, 5, 0]         # 终点等比缩小到右下角
+    vel_min: [-3, -4]
+    vel_max: [3, 4]
+    goal_threshold: 0.4
+    plot:
+      show_goal: False
+      show_trail: True
+      show_arrow: False
+    sensors:
+      - type: 'lidar2d'
+        range_min: 0
+        range_max: 5  # 缩小雷达视距到 10 米
+        angle_range: 3.1415926
+        number: 100
+        noise: False
+      
+obstacle:
+  - number: 10    # 减少动态障碍物数量，避免在凹形入口拥堵
+    # 动态障碍物活动范围同步缩小
+    distribution: {name: 'random', range_low: [5, 5, -3.14], range_high: [25, 25, 3.14]}
+    kinematics: {name: 'diff'}
+    vel_min: [-1.5, -3]
+    vel_max: [1.5, 3]
+    shape: {
+      name: 'polygon',
+      vertices: [[0.25, 0.0], [0.125, 0.15], [-0.25, 0.15], [-0.25, -0.15], [0.125, -0.15]]
+    }
+    behavior:
+      - {name: 'rvo', range_low: [5, 5, -3.14], range_high: [25, 25, 3.14], wander: True, vxmax: 0.8, vymax: 0.8}
+      
+  # ==========================================
+  # 8 个静态障碍物 (坐标除以4，半径适度缩小匹配小船)
+  - number: 1
+    shape: [{name: 'circle', radius: 0.4}]
+    state: [6.0, 22.5] 
+    vel_max: [0.0, 0.0]
+    plot: {show_goal: False, show_arrow: False}
+  - number: 1
+    shape: [{name: 'circle', radius: 0.3}]
+    state: [12.0, 20.5] 
+    vel_max: [0.0, 0.0]
+    plot: {show_goal: False, show_arrow: False}
+  - number: 1
+    shape: [{name: 'circle', radius: 0.3}]
+    state: [12.0, 18.5] 
+    vel_max: [0.0, 0.0]
+    plot: {show_goal: False, show_arrow: False} 
+  - number: 1
+    shape: [{name: 'circle', radius: 0.5}]
+    state: [12.5, 20.0] 
+    vel_max: [0.0, 0.0]
+    plot: {show_goal: False, show_arrow: False} 
+  - number: 1
+    shape: [{name: 'circle', radius: 0.4}]
+    state: [17.5, 20.0] 
+    vel_max: [0.0, 0.0]
+    plot: {show_goal: False, show_arrow: False}
+  - number: 1
+    shape: [{name: 'circle', radius: 0.4}]
+    state: [19.0, 14.5] 
+    vel_max: [0.0, 0.0]
+    plot: {show_goal: False, show_arrow: False}
+  - number: 1
+   
+    plot: {show_goal: False, show_arrow: False}
+  - number: 1
+    shape: [{name: 'circle', radius: 0.4}]
+    state: [20.5, 13.7] 
+    vel_max: [0.0, 0.0]
+    plot: {show_goal: False, show_arrow: False}
+
+  - number: 1
+    shape: [{name: 'circle', radius: 0.4}]
+    state: [12.5, 8.5] 
+    vel_max: [0.0, 0.0]
+    plot: {show_goal: False, show_arrow: False}
+
+  # 拦截点 4：最后冲刺阶段 (拦在 [7.5, 7.5] 到 [22.5, 5] 之间)
+  - number: 1
+    shape: [{name: 'circle', radius: 0.3}]
+    state: [15.0, 6.5] 
+    vel_max: [0.0, 0.0]
+    plot: {show_goal: False, show_arrow: False}

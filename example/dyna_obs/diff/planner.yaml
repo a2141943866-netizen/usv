@@ -1,0 +1,44 @@
+# mpc
+receding: 15          # 保持 1.5 秒的预测视野
+step_time: 0.1        
+ref_speed: 2.0        # 巡航参考速度（直线航道可以适当跑快点）
+device: 'cpu'         
+time_print: True      
+collision_threshold: -0.5 
+
+# robot
+robot:
+  kinematics: 'diff'  
+  # 【修改】与 env.yaml 的物理极限保持一致
+  max_speed: [3.0, 4.0]
+  # 保持较好的角加速度，以防遇到紧急情况需要微调方向
+  max_acce: [3.0, 8.0]
+  vertices: [[0.25, 0.0], [0.125, 0.15], [-0.25, 0.15], [-0.25, -0.15], [0.125, -0.15]] 
+
+# initial path
+ipath:
+  # 【核心修改】路径点改为在 Y=31.5 的副航道上，从右(X=35)向左(X=5)直线行驶。朝向为 3.14(向左)
+  waypoints: [[35.0, 31.5, 3.14], [20.0, 31.5, 3.14], [5.0, 31.5, 3.14]]
+  curve_style: 'line'
+  min_radius: 0.2    
+  loop: False
+  arrive_threshold: 0.4  # 放宽一点到达终点的判定阈值，防止在终点处疯狂打转
+  close_threshold: 0.1
+  ind_range: 8
+  arrive_index_threshold: 1
+
+# proximal alternating minimization network (保持你的本地模型路径不变)
+pan:
+  iter_num: 2
+  dune_max_num: 100
+  nrmp_max_num: 10
+  iter_threshold: 0.1
+  dune_checkpoint: '/home/lee/gazebo_pro/example/dune_train/model/usv_50cm_model/model_5000.pth'
+
+# adjust parameters (软约束避障)
+adjust:
+  q_s: 0.5            # 权重参数回归到相对中庸的值
+  p_u: 0.4            
+  eta: 5.0            # 适当降低斥力，因为这条直线航道很安全，不需要像防凹形死角那样敏感
+  d_max: 0.5          # 稍微放宽感知距离
+  d_min: 0.05

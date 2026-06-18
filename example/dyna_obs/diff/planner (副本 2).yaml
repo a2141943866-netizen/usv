@@ -1,0 +1,44 @@
+# mpc
+receding: 15          # 保持 1.5 秒的预测视野，足以看清凹形障碍物
+step_time: 0.1        #
+ref_speed: 2        # 【修改】降低到 1.4，更慢的速度通过凹形障碍物
+device: 'cpu'         #
+time_print: True      #
+collision_threshold: -0.5 #
+
+# robot
+robot:
+  kinematics: 'diff'  #
+  # 【修改】提高角速度到 5，增强转向能力应对凹形障碍物
+  max_speed: [2.5, 5]
+  # 【修改】提高角加速度到 8，更快速的转向响应
+  max_acce: [3, 8]
+  vertices: [[0.25, 0.0], [0.125, 0.15], [-0.25, 0.15], [-0.25, -0.15], [0.125, -0.15]] #
+
+# initial path
+ipath:
+  # 路径点坐标也同步除以 4
+  waypoints: [[7.5, 20, -1.57], [22.5, 20, -1], [17.5, 10, 2], [7.5, 7.5, -2], [22.5, 5, 3]]
+  curve_style: 'line'
+  min_radius: 0.2    # 【修改】进一步减小到 0.2，更急的转弯
+  loop: False
+  arrive_threshold: 0.1
+  close_threshold: 0.1
+  ind_range: 8
+  arrive_index_threshold: 1
+
+# proximal alternating minimization network
+pan:
+  iter_num: 2
+  dune_max_num: 100
+  nrmp_max_num: 10
+  iter_threshold: 0.1
+  dune_checkpoint: '/home/lee/gazebo_pro/example/dune_train/model/usv_50cm_model/model_5000.pth'
+
+# adjust parameters (软约束避障)
+adjust:
+  q_s: 0.3            # 【修改】降低到 0.6，允许更大偏离路径
+  p_u: 0.2            # 【修改】降低到 0.4，更灵活的控制
+  eta: 8.0            # 【修改】提高到 8.0，更强的避障斥力
+  d_max: 0.3          # 【修改】缩小到 0.7，更接近障碍时才避让
+  d_min: 0.05

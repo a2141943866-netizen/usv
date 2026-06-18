@@ -1,0 +1,28 @@
+robot:
+  kinematics: 'diff'
+  # 放弃粗糙的 length/width，使用 vertices (多边形顶点) 更精确地描述船体凸包形状
+  # 假设无人艇长约 4 米，宽约 2.4 米，以船体中心为原点 (0,0)，逆时针定义顶点
+  vertices: [
+    [2.0, 0.0],    # 船头 (较尖)
+    [1.0, 1.2],    # 左前侧
+    [-2.0, 1.2],   # 左后侧 (船艉)
+    [-2.0, -1.2],  # 右后侧 (船艉)
+    [1.0, -1.2]    # 右前侧
+  ]
+  name: "usv_diff_model" # 为训练出的模型自定义一个专属名称
+
+train:
+  direct_train: true
+  data_size: 100000
+  # 水面环境开阔，雷达视距远，将障碍物采样范围扩大至前后左右各 50 米
+  data_range: [-50.0, -50.0, 50.0, 50.0] 
+  batch_size: 256
+  epoch: 5000
+  valid_freq: 250
+  save_freq: 500
+  lr: 5e-5
+  lr_decay: 0.5
+  decay_freq: 1500
+
+
+

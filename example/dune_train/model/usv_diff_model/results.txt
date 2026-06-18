@@ -1,0 +1,181 @@
+data_size: 100000, data_range: [-50.0, -50.0, 50.0, 50.0], batch_size: 256, epoch: 5000, valid_freq: 250, save_freq: 500, lr: 5e-5, lr_decay: 0.5, decay_freq: 1500, robot_G: tensor([[ 1.2000,  1.0000],
+        [ 0.0000,  3.0000],
+        [-2.4000, -0.0000],
+        [ 0.0000, -3.0000],
+        [ 1.2000, -1.0000]]), robot_h: tensor([[2.4000],
+        [3.6000],
+        [4.8000],
+        [3.6000],
+        [2.4000]])
+
+Epoch 0/5000 learning rate 5e-05 
+---------------------------------
+Losses:
+  Mu Loss:          1.23e-01   | Validate Mu Loss:            1.23e-01
+  Distance Loss:    1.03e+03   | Validate Distance Loss:      5.86e+01
+  Fa Loss:          6.50e-01   | Validate Fa Loss:            6.22e-02
+  Fb Loss:          1.10e+03   | Validate Fb Loss:            1.05e+02
+
+Epoch 250/5000 learning rate 5e-05 
+---------------------------------
+Losses:
+  Mu Loss:          3.27e-02   | Validate Mu Loss:            3.28e-02
+  Distance Loss:    1.15e-01   | Validate Distance Loss:      1.57e-01
+  Fa Loss:          3.90e-04   | Validate Fa Loss:            3.40e-04
+  Fb Loss:          5.27e-01   | Validate Fb Loss:            5.91e-01
+
+Epoch 500/5000 learning rate 5e-05 
+---------------------------------
+Losses:
+  Mu Loss:          3.27e-02   | Validate Mu Loss:            3.29e-02
+  Distance Loss:    1.13e-01   | Validate Distance Loss:      6.55e-02
+  Fa Loss:          3.13e-04   | Validate Fa Loss:            2.76e-04
+  Fb Loss:          5.47e-01   | Validate Fb Loss:            5.20e-01
+
+Epoch 750/5000 learning rate 5e-05 
+---------------------------------
+Losses:
+  Mu Loss:          3.36e-05   | Validate Mu Loss:            3.50e-05
+  Distance Loss:    1.40e-03   | Validate Distance Loss:      1.00e-03
+  Fa Loss:          1.34e-04   | Validate Fa Loss:            1.35e-04
+  Fb Loss:          4.73e-03   | Validate Fb Loss:            4.48e-03
+
+Epoch 1000/5000 learning rate 5e-05 
+---------------------------------
+Losses:
+  Mu Loss:          1.03e-05   | Validate Mu Loss:            1.01e-05
+  Distance Loss:    2.89e-03   | Validate Distance Loss:      4.77e-04
+  Fa Loss:          7.91e-05   | Validate Fa Loss:            7.54e-05
+  Fb Loss:          5.08e-03   | Validate Fb Loss:            1.83e-03
+
+Epoch 1250/5000 learning rate 5e-05 
+---------------------------------
+Losses:
+  Mu Loss:          7.52e-06   | Validate Mu Loss:            7.89e-06
+  Distance Loss:    5.40e-03   | Validate Distance Loss:      3.84e-03
+  Fa Loss:          6.52e-05   | Validate Fa Loss:            6.46e-05
+  Fb Loss:          9.72e-03   | Validate Fb Loss:            1.06e-02
+
+current learning rate: 2.5e-05
+Epoch 1500/5000 learning rate 2.5e-05 
+---------------------------------
+Losses:
+  Mu Loss:          5.40e-06   | Validate Mu Loss:            5.91e-06
+  Distance Loss:    1.48e-04   | Validate Distance Loss:      1.35e-04
+  Fa Loss:          5.05e-05   | Validate Fa Loss:            4.93e-05
+  Fb Loss:          7.93e-04   | Validate Fb Loss:            5.19e-04
+
+Epoch 1750/5000 learning rate 2.5e-05 
+---------------------------------
+Losses:
+  Mu Loss:          4.55e-06   | Validate Mu Loss:            5.39e-06
+  Distance Loss:    4.59e-04   | Validate Distance Loss:      5.18e-04
+  Fa Loss:          4.34e-05   | Validate Fa Loss:            4.39e-05
+  Fb Loss:          1.25e-03   | Validate Fb Loss:            1.65e-03
+
+Epoch 2000/5000 learning rate 2.5e-05 
+---------------------------------
+Losses:
+  Mu Loss:          3.88e-06   | Validate Mu Loss:            4.75e-06
+  Distance Loss:    1.56e-04   | Validate Distance Loss:      1.70e-04
+  Fa Loss:          3.77e-05   | Validate Fa Loss:            3.79e-05
+  Fb Loss:          7.15e-04   | Validate Fb Loss:            7.45e-04
+
+Epoch 2250/5000 learning rate 2.5e-05 
+---------------------------------
+Losses:
+  Mu Loss:          3.38e-06   | Validate Mu Loss:            4.43e-06
+  Distance Loss:    7.93e-05   | Validate Distance Loss:      8.27e-05
+  Fa Loss:          3.37e-05   | Validate Fa Loss:            3.52e-05
+  Fb Loss:          4.05e-04   | Validate Fb Loss:            6.96e-04
+
+Epoch 2500/5000 learning rate 2.5e-05 
+---------------------------------
+Losses:
+  Mu Loss:          3.02e-06   | Validate Mu Loss:            3.98e-06
+  Distance Loss:    3.85e-04   | Validate Distance Loss:      1.65e-04
+  Fa Loss:          3.09e-05   | Validate Fa Loss:            3.22e-05
+  Fb Loss:          1.01e-03   | Validate Fb Loss:            8.28e-04
+
+Epoch 2750/5000 learning rate 2.5e-05 
+---------------------------------
+Losses:
+  Mu Loss:          2.66e-06   | Validate Mu Loss:            3.57e-06
+  Distance Loss:    3.40e-04   | Validate Distance Loss:      2.25e-04
+  Fa Loss:          2.83e-05   | Validate Fa Loss:            2.98e-05
+  Fb Loss:          9.85e-04   | Validate Fb Loss:            6.29e-04
+
+current learning rate: 1.25e-05
+Epoch 3000/5000 learning rate 1.25e-05 
+---------------------------------
+Losses:
+  Mu Loss:          2.38e-06   | Validate Mu Loss:            3.37e-06
+  Distance Loss:    5.55e-05   | Validate Distance Loss:      6.20e-05
+  Fa Loss:          2.58e-05   | Validate Fa Loss:            2.76e-05
+  Fb Loss:          3.23e-04   | Validate Fb Loss:            5.35e-04
+
+Epoch 3250/5000 learning rate 1.25e-05 
+---------------------------------
+Losses:
+  Mu Loss:          2.20e-06   | Validate Mu Loss:            3.23e-06
+  Distance Loss:    9.09e-05   | Validate Distance Loss:      5.80e-05
+  Fa Loss:          2.39e-05   | Validate Fa Loss:            2.66e-05
+  Fb Loss:          3.79e-04   | Validate Fb Loss:            3.88e-04
+
+Epoch 3500/5000 learning rate 1.25e-05 
+---------------------------------
+Losses:
+  Mu Loss:          2.05e-06   | Validate Mu Loss:            3.03e-06
+  Distance Loss:    6.66e-05   | Validate Distance Loss:      6.70e-05
+  Fa Loss:          2.25e-05   | Validate Fa Loss:            2.54e-05
+  Fb Loss:          2.90e-04   | Validate Fb Loss:            4.37e-04
+
+Epoch 3750/5000 learning rate 1.25e-05 
+---------------------------------
+Losses:
+  Mu Loss:          1.93e-06   | Validate Mu Loss:            2.90e-06
+  Distance Loss:    1.70e-04   | Validate Distance Loss:      1.07e-04
+  Fa Loss:          2.13e-05   | Validate Fa Loss:            2.43e-05
+  Fb Loss:          5.09e-04   | Validate Fb Loss:            4.93e-04
+
+Epoch 4000/5000 learning rate 1.25e-05 
+---------------------------------
+Losses:
+  Mu Loss:          1.82e-06   | Validate Mu Loss:            2.69e-06
+  Distance Loss:    1.31e-04   | Validate Distance Loss:      6.50e-05
+  Fa Loss:          2.02e-05   | Validate Fa Loss:            2.32e-05
+  Fb Loss:          4.36e-04   | Validate Fb Loss:            4.46e-04
+
+Epoch 4250/5000 learning rate 1.25e-05 
+---------------------------------
+Losses:
+  Mu Loss:          1.73e-06   | Validate Mu Loss:            2.59e-06
+  Distance Loss:    1.45e-04   | Validate Distance Loss:      4.55e-05
+  Fa Loss:          1.94e-05   | Validate Fa Loss:            2.32e-05
+  Fb Loss:          4.33e-04   | Validate Fb Loss:            3.09e-04
+
+current learning rate: 6.25e-06
+Epoch 4500/5000 learning rate 6.25e-06 
+---------------------------------
+Losses:
+  Mu Loss:          1.63e-06   | Validate Mu Loss:            2.47e-06
+  Distance Loss:    3.94e-05   | Validate Distance Loss:      3.87e-05
+  Fa Loss:          1.83e-05   | Validate Fa Loss:            2.30e-05
+  Fb Loss:          2.09e-04   | Validate Fb Loss:            2.56e-04
+
+Epoch 4750/5000 learning rate 6.25e-06 
+---------------------------------
+Losses:
+  Mu Loss:          1.58e-06   | Validate Mu Loss:            2.36e-06
+  Distance Loss:    4.90e-05   | Validate Distance Loss:      1.39e-04
+  Fa Loss:          1.78e-05   | Validate Fa Loss:            2.20e-05
+  Fb Loss:          2.57e-04   | Validate Fb Loss:            3.13e-04
+
+Epoch 5000/5000 learning rate 6.25e-06 
+---------------------------------
+Losses:
+  Mu Loss:          1.52e-06   | Validate Mu Loss:            2.37e-06
+  Distance Loss:    4.75e-05   | Validate Distance Loss:      5.49e-05
+  Fa Loss:          1.72e-05   | Validate Fa Loss:            2.27e-05
+  Fb Loss:          2.26e-04   | Validate Fb Loss:            4.01e-04
+
