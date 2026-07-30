@@ -17,6 +17,7 @@
   <depend>cv_bridge</depend>
   <depend>sensor_msgs_py</depend>
   <exec_depend>python3-opencv</exec_depend>
+  <exec_depend>ament_index_python</exec_depend>
 
   <exec_depend>wamv_gz</exec_depend>
   <exec_depend>ros_gz_bridge</exec_depend>

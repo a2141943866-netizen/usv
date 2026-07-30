@@ -25,6 +25,7 @@ def generate_launch_description():
     planner_config = LaunchConfiguration('planner_config')
     use_rviz = LaunchConfiguration('rviz')
     python_exec = LaunchConfiguration('python_exec')
+    vision_detector = LaunchConfiguration('vision_detector')
 
     return LaunchDescription([
         DeclareLaunchArgument(
@@ -33,6 +34,9 @@ def generate_launch_description():
                 [pkg_neupan_wamv, 'config', 'planner_usv3dof.yaml']),
             description='NeuPAN planner yaml config'),
         DeclareLaunchArgument('rviz', default_value='true'),
+        # 演示/录制时建议 vision_detector:=hsv：世界中无船只目标，
+        # 关掉 CPU 开销大的 YOLO 通道，HSV 检测浮标更快更稳
+        DeclareLaunchArgument('vision_detector', default_value='both'),
         # neupan 的依赖 (torch/cvxpy/...) 安装在 venv 中，节点必须用该解释器运行
         # (venv 需开启 include-system-site-packages 以便找到 rclpy)
         DeclareLaunchArgument(
@@ -82,8 +86,10 @@ def generate_launch_description():
                 'enable_colregs': True,
                 'target_odom_topics': ['/target_vessel_1/odometry'],
                 'colregs_always_give_way': True,   # cautious USV always gives way
-                'colregs_d_safe': 8.0,
+                'colregs_d_safe': 14.0,
                 'colregs_t_horizon': 20.0,
+                'colregs_keep_radius': 4.5,
+                'colregs_act_range': 40.0,
             }],
         ),
 
@@ -109,10 +115,10 @@ def generate_launch_description():
                 'cam_z': 1.5,
                 'cam_pitch': 0.261799,
                 # dual channel: HSV (orange buoys) + YOLO26 (COCO boat etc.)
-                'detector': 'both',
+                'detector': vision_detector,
                 'hsv_lower': [5, 120, 120],
                 'hsv_upper': [25, 255, 255],
-                'yolo_model': '/home/lee/gazebo_pro/src/neupan_wamv/models/yolo26n.pt',
+                'yolo_model': '',  # empty -> <package share>/models/yolo26n.pt
                 'yolo_conf': 0.4,
                 'yolo_imgsz': 416,
                 'yolo_classes': [8],   # COCO: boat

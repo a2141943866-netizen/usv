@@ -196,8 +196,8 @@ class neupan(torch.nn.Module):
         self,
         state: np.ndarray,
         scan: dict,
-        scan_offset: list[float] = [0, 0, 0],
-        angle_range: list[float] = [-np.pi, np.pi],
+        scan_offset: list[float] | None = None,
+        angle_range: list[float] | None = None,
         down_sample: int = 1,
     ) -> np.ndarray | None:
         
@@ -215,6 +215,10 @@ class neupan(torch.nn.Module):
 
         return point cloud: (2, n)
         """
+        if scan_offset is None:
+            scan_offset = [0, 0, 0]
+        if angle_range is None:
+            angle_range = [-np.pi, np.pi]
         point_cloud = []
 
         ranges = np.array(scan["ranges"])
@@ -247,8 +251,8 @@ class neupan(torch.nn.Module):
         self,
         state,
         scan,
-        scan_offset=[0, 0, 0],
-        angle_range=[-np.pi, np.pi],
+        scan_offset=None,
+        angle_range=None,
         down_sample=1,
     ):
         """
@@ -266,6 +270,10 @@ class neupan(torch.nn.Module):
 
         return point cloud: (2, n)
         """
+        if scan_offset is None:
+            scan_offset = [0, 0, 0]
+        if angle_range is None:
+            angle_range = [-np.pi, np.pi]
         point_cloud = []
         velocity_points = []
 
@@ -383,6 +391,10 @@ class neupan(torch.nn.Module):
     @property
     def min_distance(self):
         return self.pan.min_distance
+
+    @property
+    def dune_max_num(self):
+        return self.pan.dune_max_num
     
     @property
     def dune_points(self):

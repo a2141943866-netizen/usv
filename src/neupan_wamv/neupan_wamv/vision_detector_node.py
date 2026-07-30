@@ -23,10 +23,13 @@ Publishes:
 """
 
 import math
+import os
+from pathlib import Path
 
 import cv2
 import numpy as np
 import rclpy
+from ament_index_python.packages import get_package_share_directory
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.qos import QoSProfile, ReliabilityPolicy
@@ -94,7 +97,7 @@ class VisionDetectorNode(Node):
         self.declare_parameter('hsv_lower', [5, 120, 120])
         self.declare_parameter('hsv_upper', [25, 255, 255])
         # YOLO26 channel
-        self.declare_parameter('yolo_model', '/home/lee/gazebo_pro/src/neupan_wamv/models/yolo26n.pt')
+        self.declare_parameter('yolo_model', '')  # resolved relative to package share dir if empty
         self.declare_parameter('yolo_conf', 0.4)
         self.declare_parameter('yolo_imgsz', 416)
         self.declare_parameter('yolo_classes', [8])   # COCO ids to keep; 8=boat; [-1]=all
@@ -163,7 +166,14 @@ class VisionDetectorNode(Node):
             self.yolo_device = self.get_parameter('yolo_device').value
             classes = list(self.get_parameter('yolo_classes').value)
             self.yolo_classes = None if -1 in classes else classes
-            self.yolo = YOLO(self.get_parameter('yolo_model').value)
+            # Resolve model path: absolute as-is, otherwise under the package
+            # share dir (install/neupan_wamv/share/neupan_wamv/models). Using
+            # __file__ would break on ament_python installs (site-packages).
+            model_path = self.get_parameter('yolo_model').value
+            if not model_path or not os.path.isabs(model_path):
+                share_dir = Path(get_package_share_directory('neupan_wamv'))
+                model_path = str(share_dir / 'models' / (model_path or 'yolo26n.pt'))
+            self.yolo = YOLO(model_path)
             # warmup so the first real frame is not hit by lazy initialization
             self.yolo.predict(np.zeros((64, 64, 3), dtype=np.uint8),
                               imgsz=self.yolo_imgsz, device=self.yolo_device, verbose=False)

@@ -22,7 +22,9 @@ Gazebo (wamv_world)
 - 模型为 Fossen 3-DOF（附加质量 + 二次水动力阻尼 + 科氏力），参数取自 `wamv.sdf`
   的 Hydrodynamics/Thruster 插件，MPC 内部做逐点线性化
 - 参考速度跟踪作用在纵向速度状态 `u` 上；推力幅值/变化率为箱约束
-- DUNE 网络只与船体凸包绑定，直接复用 `usv_diff_model` 检查点，无需重训
+- DUNE 网络只与船体凸包绑定；检查点 `usv_wamv_model` 按 `wamv.sdf` 碰撞体
+  的精确凸包重新训练（`example/dune_train/gen_wamv_hull_yaml.py` 生成 12 顶点
+  凸包 → `usv_wamv_model.py` 训练），训练与运行时的 `robot.vertices` 必须一致
 
 ## 运行
 
@@ -62,7 +64,10 @@ venv/bin/python example/wamv/test_usv3dof.py
 
 ## 多模态感知（视觉 + 雷达融合）
 
-2D 雷达扫描面在 z=1.8 m，低矮水面障碍（浮标等）是其盲区，由船艏相机补盲：
+2D 雷达扫描面在 z=1.8 m。世界中有两类静态障碍：3 个红色高立柱
+（(17,-3)、(26,3)、(50,-2.5)，顶 2.5m）激光可见；3 个低矮橙色浮标
+（(12,2.5)、(30,-3)、(44,2.5)，高 0.4m）刻意低于扫描面，是激光盲区障碍，
+由船艏相机补盲：
 
 ```
 front camera (30Hz, 下视15°) ──► vision_detector (10Hz)
@@ -79,12 +84,41 @@ neupan_node: 雷达点(世界系) + 视觉点(转世界系) hstack 后喂 MPC
 - `use_mock_bbox`：无检测时注入固定假框（链路自测用）
 - `use_cv_bridge`：保持 false（见下）
 
-融合参数（neupan_node）：`enable_vision_fusion`、`vision_timeout`(0.5s)。
+融合参数（neupan_node）：`enable_vision_fusion`、`vision_memory`(5s，世界系
+静态障碍记忆时长；调小可减少误检点的驻留，调大更耐视场丢失)。
 
 替换为 YOLO 时只需改 `vision_detector_node.detect()`，返回同样的
 `[(x,y,w,h), ...]` 即可，IPM 与融合层不用动。
 
-世界中已放置 3 个低矮橙色测试浮标（(15,1)、(25,-4)、(35,3)，高 0.4m）。
+浮标刻意保持激光不可见（模拟纯视觉感知目标）；机动过程中浮标会短暂
+离开相机视场，融合层用 `vision_memory` 把视觉障碍点在世界系中缓存
+数秒，避免规划器在转向中途遗忘障碍。
+
+## COLREGs 动态避碰
+
+世界中的 `target_vessel_1`（蓝壳白上层建筑，默认 (35,-49) 朝北以 1.0 m/s
+横穿本船航线，构成 Rule 15 交叉相遇）由 VelocityControl 驱动，经
+`/target_vessel_1/odometry` 广播真值。COLREGs 层
+（`colregs.py` + 节点内的规则动作）分三部分：
+
+- **机动由参考路径完成**（Rule 14 对遇）：锁存后节点把参考路径弯向右舷
+  （三航点：近端转向点 → 目标船侧移 7m 的车道点 → 目标点，`_bend_path_starboard`）。
+  侧移在到达目标船邻域之前就完成，跟踪与避让同向，不会互相打架。
+  Rule 8(e)：遭遇期间参考速度降为 `colregs_slow_speed`(1.0 m/s)，为机动留出时间。
+  Rule 15 交叉（目标船在本船右舷）：`colregs_d_safe`=14m 提前宣告风险，
+  本船减速乃至停船等目标船先过，禁越屏障（22m）封住其船艏前方，
+  目标船进入船尾扇区（|方位|>115°）后才恢复——不会抢艏、不会提前启动。
+- **感知层兜底**：`colregs.py` 生成带速度的虚拟障碍点——目标船周界 16 点
+  清场环（`colregs_keep_radius`，须满足 R ≥ d_max + 船体余量 ≈4.4m）+
+  右舷车道分隔线（`starboard_lane`）；交叉/追越用 `no_cross_ahead` 禁越屏障。
+- **释放条件**：TCPA≤0（过 CPA）、目标船进入船尾扇区（|方位|>100°，追越
+  是对方的责任）、或超出释放距离——机动立即结束，恢复直线参考与巡航速度。
+
+上层建筑加高到 z=2.4，使 2D 激光也能看到目标船（真实回波 + 动态关联
+赋予速度）。改场景：改 `wamv_world.sdf` 中 `target_vessel_1` 的 `<pose>`，
+或运行时向 `/target_vessel_1/cmd_vel` 发速度指令（交叉、追越）。
+launch 参数：`enable_colregs`、`colregs_d_safe/t_horizon/keep_radius/
+act_range/slow_speed/always_give_way`、`rule_detour_offset`。
 
 ## 已知注意事项
 
@@ -95,3 +129,12 @@ neupan_node: 雷达点(世界系) + 视觉点(转世界系) hstack 后喂 MPC
   `frame_id` 一致，运行后用 `ros2 topic echo --once /wamv/sensors/front_lidar/scan | head`
   核对，不一致改 launch 里的 static TF 参数即可。
 - 推力指令为牛顿（gz Thruster 插件力控模式），不是转速。
+- 到达判定阈值 1.5m 内即触发 `arrive`；节点随即按比例主动刹车
+  （`arrive_brake_gain/max/u_min`），否则巡航零推力会滑行 10-20m
+  冲过目标并被波浪推离。
+- 未给目标前节点自动在出生点定点保持（短航迹锚点），波浪推离超过 3m
+  时自动刷新路径开回来；给目标后锚点自动作废。否则空载船体会被波浪
+  以 ~0.13m/s 漂向海岸。
+- 正前方障碍可能使跟踪与回避梯度对顶（原地前后振荡）。节点检测停滞
+  （`stall_time` 秒无 `stall_move` 米进展、距目标超过 `stall_goal_dist`）后
+  自动在较空一侧插入横向绕行航点（`reroute_offset` 米）重路由参考路径。

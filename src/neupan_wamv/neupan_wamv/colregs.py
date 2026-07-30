@@ -13,8 +13,9 @@ by CPA/TCPA collision risk. Avoidance is realized through two primitives:
   * no_cross_ahead barrier -- a moving wall ahead of the target's bow, so the
     only feasible side for NeuPAN is astern of the target (pass astern). Covers
     crossing and overtaking.
-  * starboard_bias cluster -- virtual points off the own ship's port bow, so
-    NeuPAN bears starboard (head-on: pass port-to-port).
+  * starboard_lane -- a lane divider slightly to the target's starboard,
+    reaching ~20 m toward the own ship and convecting with the target, so the
+    own ship bears right of it early and gently (head-on: pass port-to-port).
 
 As a cautious USV the own ship acts as give-way for every risky target by
 default (always_give_way=True). Set it False to honour standard stand-on
@@ -59,16 +60,18 @@ class ColregsLayer:
         t_horizon: float = 25.0,    # s, only react to risks closer than this in time
         headon_cone_deg: float = 20.0,   # |relative bearing| for head-on
         overtaking_arc_deg: float = 112.5,  # abaft target beam -> overtaking
-        barrier_len: float = 14.0,  # m, length of the no-cross-ahead barrier ahead of target
+        barrier_len: float = 22.0,  # m, length of the no-cross-ahead barrier ahead of target
         barrier_lead: float = 1.0,  # m, start the barrier this far ahead of the target
         point_spacing: float = 1.0,  # m, spacing of virtual points along a barrier
-        starboard_offset: float = 7.0,   # m, port offset of the head-on starboard wall
-        starboard_ahead: float = 6.0,    # m, forward offset of the head-on wall
+        lane_len: float = 20.0,     # m, reach of the head-on starboard lane divider
+        lane_offset: float = 1.5,   # m, side offset of the lane divider (inside d_max)
         always_give_way: bool = True,    # cautious USV: act for every risky target
         keep_range: float = 60.0,        # m, build the keep-clear ring within this range
         keep_radius: float = 6.0,        # m, radius of the keep-clear ring around a target
-        n_ring: int = 12,                # number of points on the keep-clear ring
+        n_ring: int = 16,                # number of points on the keep-clear ring
         release_factor: float = 1.8,     # latched encounter releases beyond d_safe*this
+        act_range: float = 40.0,         # m, only classify/act within this maneuver range
+        astern_arc_deg: float = 115.0,   # deg, |bearing| beyond which the target is astern
     ):
         self.d_safe = d_safe
         self.t_horizon = t_horizon
@@ -77,13 +80,15 @@ class ColregsLayer:
         self.barrier_len = barrier_len
         self.barrier_lead = barrier_lead
         self.point_spacing = point_spacing
-        self.starboard_offset = starboard_offset
-        self.starboard_ahead = starboard_ahead
+        self.lane_len = lane_len
+        self.lane_offset = lane_offset
         self.always_give_way = always_give_way
         self.keep_range = keep_range
         self.keep_radius = keep_radius
         self.n_ring = n_ring
-        self.release_range = d_safe * release_factor
+        self.release_range = max(d_safe * release_factor, act_range * 1.25)
+        self.act_range = act_range
+        self.astern_arc = math.radians(astern_arc_deg)
         self._engaged = {}  # name -> (situation, give_way), latched to avoid flip-flop
 
     # ---------------- risk assessment ----------------
@@ -157,6 +162,10 @@ class ColregsLayer:
 
         pts_list, vel_list, infos = [], [], []
 
+        # Prune stale latches for vessels no longer tracked
+        active_names = {tgt.name for tgt in targets}
+        self._engaged = {k: v for k, v in self._engaged.items() if k in active_names}
+
         for tgt in targets:
             rng = float(np.linalg.norm(tgt.p - own_p))
 
@@ -168,18 +177,40 @@ class ColregsLayer:
                 vel_list.append(np.repeat(tgt.v, ring.shape[1], axis=1))
 
             # latch the encounter: classify once when risk first appears and
-            # hold it until the target opens past the release range, so the
-            # maneuver does not flip-flop (head_on <-> crossing) when close
+            # hold it until the pass completes, so the maneuver does not
+            # flip-flop (head_on <-> crossing) when close. Two release paths:
+            #   * target opens past the release range, or
+            #   * TCPA goes non-positive: CPA is behind us and the vessels are
+            #     diverging -- the rule wall/barrier must vanish immediately
+            #     instead of pushing the own ship long after the pass
             if tgt.name in self._engaged:
-                if rng > self.release_range:
+                _, tcpa_now = self.cpa(tgt.p - own_p, tgt.v - own_v)
+                # bearing of the target relative to own bow (+ = port/left):
+                # a target abaft the beam is ASTERN -- the encounter is over
+                # regardless of TCPA (it is their problem to overtake safely,
+                # Rule 13), and holding the maneuver would trap the own ship
+                # in a flight spiral with the target chasing from behind
+                p_rel = tgt.p - own_p
+                c, s = math.cos(-own_psi), math.sin(-own_psi)
+                bx = c * p_rel[0, 0] - s * p_rel[1, 0]
+                by = s * p_rel[0, 0] + c * p_rel[1, 0]
+                astern = abs(math.atan2(by, bx)) > self.astern_arc
+                if rng > self.release_range or tcpa_now <= 0.0 or astern:
                     del self._engaged[tgt.name]
                     situation, give_way = NO_RISK, False
                 else:
                     situation, give_way = self._engaged[tgt.name]
-            else:
+            elif rng < self.act_range:
+                # only classify (and latch) once the target is inside the
+                # maneuver range: firing the rule from far out makes an
+                # over-early detour that then swings back across the target's
+                # track -- a second, closer encounter. The keep-clear ring
+                # above stays on guard at all ranges meanwhile.
                 situation, give_way = self.classify(own_p, own_psi, own_v, tgt)
                 if situation != NO_RISK:
                     self._engaged[tgt.name] = (situation, give_way)
+            else:
+                situation, give_way = NO_RISK, False
 
             if situation == NO_RISK:
                 continue
@@ -188,7 +219,7 @@ class ColregsLayer:
                 continue  # standard stand-on: keep course/speed, no rule barrier
 
             if situation == HEAD_ON:
-                p, v = self._starboard_bias(own_p, own_psi, tgt)
+                p, v = self._starboard_lane(own_p, tgt)
             else:  # crossing / overtaking -> forbid crossing ahead -> pass astern
                 p, v = self._no_cross_ahead(own_p, tgt)
 
@@ -224,13 +255,30 @@ class ColregsLayer:
         vel = np.repeat(tgt.v, n, axis=1)
         return pts, vel
 
-    def _starboard_bias(self, own_p, own_psi, tgt: TargetVessel):
-        """Virtual cluster off the own port bow -> NeuPAN bears starboard."""
-        fwd = np.array([[math.cos(own_psi)], [math.sin(own_psi)]])
-        port = np.array([[-math.sin(own_psi)], [math.cos(own_psi)]])
-        center = own_p + fwd * self.starboard_ahead + port * self.starboard_offset
+    def _starboard_lane(self, own_p, tgt: TargetVessel):
+        """Lane divider on the target's starboard side, reaching toward own ship.
 
-        n = 5
-        pts = center + port * np.linspace(-1.5, 1.5, n)
-        vel = np.repeat(tgt.v, n, axis=1)  # convect with the closing target
+        The divider sits slightly to the target's starboard of the encounter
+        line -- inside the planner's d_max reach of the own corridor -- and
+        runs `lane_len` metres ahead of the target, so the own ship bears
+        right of it early and gently: the Rule 14 port-to-port pass. It is a
+        half-plane constraint, not a pocket, so it cannot squeeze the own
+        ship between itself and the keep-clear ring (the failure mode that
+        used to end in a panicked reverse/spin), and once the pass is done
+        there is nothing left to re-cross.
+        """
+        if tgt.speed > 0.2:
+            hx, hy = tgt.v[0, 0] / tgt.speed, tgt.v[1, 0] / tgt.speed
+        else:
+            # slow/static target: divider faces the own ship
+            d = own_p - tgt.p
+            n = float(np.linalg.norm(d))
+            hx, hy = (float(d[0, 0]) / n, float(d[1, 0]) / n) if n > 1e-6 else (1.0, 0.0)
+        sx, sy = hy, -hx  # target's starboard = heading rotated -90 deg
+        n = max(2, int(self.lane_len / self.point_spacing))
+        dists = self.barrier_lead + np.linspace(0.0, self.lane_len, n)
+        pts = (tgt.p
+               + np.array([[hx], [hy]]) * dists
+               + np.array([[sx], [sy]]) * self.lane_offset)
+        vel = np.repeat(tgt.v, n, axis=1)
         return pts, vel
