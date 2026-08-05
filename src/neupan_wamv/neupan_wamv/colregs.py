@@ -71,7 +71,7 @@ class ColregsLayer:
         n_ring: int = 16,                # number of points on the keep-clear ring
         release_factor: float = 1.8,     # latched encounter releases beyond d_safe*this
         act_range: float = 40.0,         # m, only classify/act within this maneuver range
-        astern_arc_deg: float = 115.0,   # deg, |bearing| beyond which the target is astern
+        astern_arc_deg: float = 105.0,   # deg, |bearing| beyond which the target is astern
     ):
         self.d_safe = d_safe
         self.t_horizon = t_horizon

@@ -96,7 +96,7 @@ neupan_node: 雷达点(世界系) + 视觉点(转世界系) hstack 后喂 MPC
 
 ## COLREGs 动态避碰
 
-世界中的 `target_vessel_1`（蓝壳白上层建筑，默认 (35,-49) 朝北以 1.0 m/s
+世界中的 `target_vessel_1`（蓝壳白上层建筑，默认 (35,-44) 朝北以 1.0 m/s
 横穿本船航线，构成 Rule 15 交叉相遇）由 VelocityControl 驱动，经
 `/target_vessel_1/odometry` 广播真值。COLREGs 层
 （`colregs.py` + 节点内的规则动作）分三部分：

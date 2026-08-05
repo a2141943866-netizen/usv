@@ -17,6 +17,10 @@ log/
 # Model checkpoints (too large for git)
 *.pth
 !example/dune_train/model/usv_diff_model/model_5000.pth
+!example/dune_train/model/usv_wamv_model/model_5000.pth
+
+# nested-repo history kept locally after flattening wamv_gz into this repo
+**/.git.bak/
 
 # IDEs
 .vscode/
