@@ -121,6 +121,7 @@ class NRMP(torch.nn.Module):
         mu_list: Optional[List[torch.Tensor]] = None,
         lam_list: Optional[List[torch.Tensor]] = None,
         point_list: Optional[List[torch.Tensor]] = None,
+        point_radii_list: Optional[List[torch.Tensor]] = None,
     ):
         """
         nom_s: nominal state, 3 * (T+1)
@@ -136,9 +137,11 @@ class NRMP(torch.nn.Module):
             self.obstacle_points = point_list[0][
                 :, : self.max_num
             ]  # current obstacle points considered in the optimization
+        else:
+            self.obstacle_points = None
 
         parameter_values = self.generate_parameter_value(
-            nom_s, nom_u, ref_s, ref_us, mu_list, lam_list, point_list
+            nom_s, nom_u, ref_s, ref_us, mu_list, lam_list, point_list, point_radii_list
         )
 
         solutions = self.nrmp_layer(*parameter_values, solver_args={"solve_method": self.solver}) # see cvxpylayers and cvxpy for more details
@@ -150,7 +153,7 @@ class NRMP(torch.nn.Module):
         return opt_solution_state, opt_solution_vel, nom_d
 
     def generate_parameter_value(
-        self, nom_s, nom_u, ref_s, ref_us, mu_list, lam_list, point_list
+        self, nom_s, nom_u, ref_s, ref_us, mu_list, lam_list, point_list, point_radii_list=None
     ):
         
         adjust_value_list = self.generate_adjust_parameter_value()
@@ -160,7 +163,7 @@ class NRMP(torch.nn.Module):
         )
 
         coefficient_value_list = self.generate_coefficient_parameter_value(
-            mu_list, lam_list, point_list
+            mu_list, lam_list, point_list, point_radii_list
         )
 
         return state_value_list + coefficient_value_list + adjust_value_list
@@ -185,30 +188,21 @@ class NRMP(torch.nn.Module):
             d_min: float, the minimum safety distance
         '''
 
-        q_s_value = kwargs.get("q_s", self.q_s)
-
-        if self.q_s.dim() == 0:
-            if isinstance(q_s_value, (list, np.ndarray)):
-                value = q_s_value[0]
-                print(f"q_s should be a scalar when initialized as scalar, got list/array with {len(q_s_value)} elements. Using the first element: {value}")
-
-            self.q_s = value_to_tensor(value, True)
-
-        elif self.q_s.shape == (3, 1):
-            if isinstance(q_s_value, (list, np.ndarray)):
-                q_s_array = np.array(q_s_value).flatten()
-                if q_s_array.shape[0] != 3:
-                    raise ValueError(f"q_s must be a scalar or a 3-element list/array, got {q_s_array.shape[0]} elements")
-                np_q_s = q_s_array.reshape(3, 1)
-            else:
-                raise ValueError(f"q_s must be a 3d list, np.ndarray, or torch.Tensor, got {type(q_s_value)}")
-
-            self.q_s = np_to_tensor(np_q_s, True).reshape(3, 1)
-
-        self.p_u = value_to_tensor(kwargs.get("p_u", self.p_u), True)
-        self.eta = value_to_tensor(kwargs.get("eta", self.eta), True)
-        self.d_max = value_to_tensor(kwargs.get("d_max", self.d_max), True)
-        self.d_min = value_to_tensor(kwargs.get("d_min", self.d_min), True)
+        updates = {}
+        for name in ('q_s', 'p_u', 'eta', 'd_max', 'd_min'):
+            if name not in kwargs:
+                continue
+            previous = getattr(self, name)
+            value = torch.as_tensor(kwargs[name], dtype=previous.dtype,
+                                    device=previous.device)
+            if value.numel() != previous.numel():
+                raise ValueError(f'{name} must retain its initialized shape {tuple(previous.shape)}')
+            if not torch.isfinite(value).all():
+                raise ValueError(f'{name} must contain finite values')
+            updates[name] = value.detach().clone().reshape(previous.shape).requires_grad_(True)
+        # Validate before mutating so a rejected update cannot partially apply.
+        for name, value in updates.items():
+            setattr(self, name, value)
 
         self.adjust_parameters = (
             [self.q_s, self.p_u]
@@ -217,7 +211,7 @@ class NRMP(torch.nn.Module):
         )
 
 
-    def generate_coefficient_parameter_value(self, mu_list, lam_list, point_list):
+    def generate_coefficient_parameter_value(self, mu_list, lam_list, point_list, point_radii_list=None):
         """
         generate the parameters values for obstacle point avoidance
 
@@ -234,6 +228,14 @@ class NRMP(torch.nn.Module):
         if self.no_obs:
             return []
         else:
+            if point_radii_list is not None:
+                if point_list is None or len(point_radii_list) != len(point_list):
+                    raise ValueError('point radii lists must match the point horizon')
+                for radii, points in zip(point_radii_list, point_list):
+                    values = torch.as_tensor(radii)
+                    if (values.shape != (points.shape[1],) or not bool(torch.isfinite(values).all())
+                            or bool(torch.any(values < 0))):
+                        raise ValueError('point radii must be finite nonnegative and column-aligned')
             fa_list = [to_device(torch.zeros((self.max_num, 2))) for t in range(self.T)]
             fb_list = [to_device(torch.zeros((self.max_num, 1))) for t in range(self.T)]
 
@@ -248,6 +250,10 @@ class NRMP(torch.nn.Module):
                     ).squeeze(1)
 
                     fb = temp + mu.T @ self.h
+                    if point_radii_list is not None:
+                        radii = torch.as_tensor(point_radii_list[t + 1], dtype=lam.dtype,
+                                                device=lam.device)
+                        fb = fb+(radii*torch.linalg.vector_norm(lam, dim=0)).unsqueeze(1)
 
                     # lamb = mu.T @ self.h + torch.matmul(fa.unsqueeze(1), point.T.unsqueeze(2)).squeeze(1)
 

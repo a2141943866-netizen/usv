@@ -27,8 +27,8 @@ dependencies = [
 irsim = ['ir-sim>=2.4.0']
 all = ['ir-sim>=2.4.0']
 
-[tool.setuptools]
-py-modules = ['neupan']
+[tool.setuptools.packages.find]
+include = ['neupan*']
 
-
-
+[tool.pytest.ini_options]
+pythonpath = [".", "src/neupan_wamv"]

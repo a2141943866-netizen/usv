@@ -19,11 +19,12 @@ along with NeuPAN planner. If not, see <https://www.gnu.org/licenses/>.
 """
 
 import torch
+import numpy as np
 from neupan.blocks import NRMP, DUNE
 from math import inf
 from typing import Optional
 from neupan.configuration import to_device, tensor_to_np
-from neupan.util import downsample_decimation
+from neupan.obstacles import select_obstacle_indices, point_groups_array, point_radii_array
 
 class PAN(torch.nn.Module):
     """
@@ -93,6 +94,7 @@ class PAN(torch.nn.Module):
                 robot,
                 dune_max_num,
                 train_kwargs,
+                nrmp_max_num=nrmp_max_num,
             )
         else:
             self.dune_layer = None
@@ -105,9 +107,11 @@ class PAN(torch.nn.Module):
         ]  # nom_s, nom_u, nom_lam, nom_mu
 
         self.printed = False
+        self.selected_point_groups = point_groups_array(None, 0)
+        self.selected_point_radii = point_radii_array(None, 0)
 
     def forward(
-        self, nom_s: torch.Tensor, nom_u: torch.Tensor, ref_s: torch.Tensor, ref_us: torch.Tensor, obs_points: torch.Tensor = None, point_velocities: torch.Tensor = None
+        self, nom_s: torch.Tensor, nom_u: torch.Tensor, ref_s: torch.Tensor, ref_us: torch.Tensor, obs_points: torch.Tensor = None, point_velocities: torch.Tensor = None, point_groups=None, point_radii=None
     ):
         """
         input:
@@ -125,20 +129,34 @@ class PAN(torch.nn.Module):
         process:
         """
 
+        radii = point_radii_array(point_radii, 0 if obs_points is None else obs_points.shape[1])
+        if obs_points is None or obs_points.shape[1] == 0:
+            obs_points = None
+            self.clear_observation()
+
+        # Convergence compares alternating iterations of this control cycle.
+        # Keep the supplied nominal trajectory and NRMP warm start intact.
+        self.current_nom_values = [None, None, None, None]
         for i in range(self.iter_num):
 
             if obs_points is not None and not self.no_obs:
                 point_flow_list, R_list, obs_points_list = self.generate_point_flow(
-                    nom_s, obs_points, point_velocities
+                    nom_s, obs_points, point_velocities, point_groups, radii
                 )
+                disk_kwargs = ({'point_radii': self.selected_point_radii}
+                               if np.any(self.selected_point_radii > 0) else {})
                 mu_list, lam_list, sort_point_list = self.dune_layer(
-                    point_flow_list, R_list, obs_points_list
+                    point_flow_list, R_list, obs_points_list,
+                    point_groups=self.selected_point_groups, **disk_kwargs
                 )
+                nrmp_disk_kwargs = ({'point_radii_list': self.dune_layer.nrmp_point_radii}
+                                    if disk_kwargs else {})
             else:
                 mu_list, lam_list, sort_point_list = [], [], []
+                nrmp_disk_kwargs = {}
                 
             nom_s, nom_u, nom_distance = self.nrmp_layer(
-                nom_s, nom_u, ref_s, ref_us, mu_list, lam_list, sort_point_list
+                nom_s, nom_u, ref_s, ref_us, mu_list, lam_list, sort_point_list, **nrmp_disk_kwargs
             )
 
             if self.stop_criteria(nom_s, nom_u, mu_list, lam_list):
@@ -146,8 +164,23 @@ class PAN(torch.nn.Module):
 
         return nom_s, nom_u, nom_distance
 
+    def clear_observation(self):
+        """Remove distance and visualization caches when no points are observed."""
+        self.selected_point_groups = point_groups_array(None, 0)
+        self.selected_point_radii = point_radii_array(None, 0)
+        if self.dune_layer is not None:
+            self.dune_layer.min_distance = inf
+            self.dune_layer.obstacle_points = None
+            self.dune_layer.nrmp_point_groups = []
+            self.dune_layer.nrmp_point_radii = []
+        self.nrmp_layer.obstacle_points = None
 
-    def generate_point_flow(self, nom_s: torch.Tensor, obs_points: torch.Tensor, point_velocities: Optional[torch.Tensor]=None):
+    def reset(self):
+        self.current_nom_values = [None, None, None, None]
+        self.clear_observation()
+
+
+    def generate_point_flow(self, nom_s: torch.Tensor, obs_points: torch.Tensor, point_velocities: Optional[torch.Tensor]=None, point_groups=None, point_radii=None):
 
         '''
         generate the point flow (robot coordinate), rotation matrix and obs points (global coordinate) list in each receding step
@@ -163,16 +196,19 @@ class PAN(torch.nn.Module):
             obs_points_list: list of (2, n); global coordinate
         '''
 
-        # down sample the obs points by dune max num 
-
         if point_velocities is None:
             point_velocities = torch.zeros_like(obs_points)
-
-        if obs_points.shape[1] > self.dune_max_num:
-            self.print_once(f"down sample the obs points from {obs_points.shape[1]} to {self.dune_max_num}") 
-            obs_points = downsample_decimation(obs_points, self.dune_max_num)
-            point_velocities = downsample_decimation(point_velocities, self.dune_max_num)
-
+        groups = point_groups_array(point_groups, obs_points.shape[1])
+        radii = point_radii_array(point_radii, obs_points.shape[1])
+        indices = select_obstacle_indices(
+            obs_points.detach().cpu().numpy(), point_velocities.detach().cpu().numpy(),
+            nom_s.detach().cpu().numpy(), self.robot.vertices, self.dt,
+            self.dune_max_num, groups, point_radii=radii)
+        selected = torch.as_tensor(indices, dtype=torch.long, device=obs_points.device)
+        obs_points = obs_points[:, selected]
+        point_velocities = point_velocities[:, selected]
+        self.selected_point_groups = groups[indices]
+        self.selected_point_radii = radii[indices]
 
         obs_points_list = []
         point_flow_list = []
@@ -207,7 +243,8 @@ class PAN(torch.nn.Module):
         state = state[:3].reshape((3, 1))
         trans = state[0:2]
         theta = state[2, 0]
-        R = to_device(torch.tensor([[torch.cos(theta), -torch.sin(theta)], [torch.sin(theta), torch.cos(theta)]]))
+        c, s = torch.cos(theta), torch.sin(theta)
+        R = torch.stack((torch.stack((c, -s)), torch.stack((s, c))))
 
         p0 = R.T @ (obs_points - trans)
 
@@ -235,10 +272,13 @@ class PAN(torch.nn.Module):
             else:
                 effect_num = min([mu_list[0].shape[1], self.current_nom_values[2][0].shape[1], self.nrmp_max_num])
 
-                mu_diff = torch.norm( (torch.cat(mu_list)[:, :effect_num] - torch.cat(self.current_nom_values[2])[:, :effect_num] )) / effect_num
-                lam_diff = torch.norm( (torch.cat(lam_list)[:, :effect_num]  - torch.cat(self.current_nom_values[3])[:, :effect_num]  )) / effect_num
+                if effect_num == 0:
+                    diff = nom_s_diff**2 + nom_u_diff**2
+                else:
+                    mu_diff = torch.norm( (torch.cat(mu_list)[:, :effect_num] - torch.cat(self.current_nom_values[2])[:, :effect_num] )) / effect_num
+                    lam_diff = torch.norm( (torch.cat(lam_list)[:, :effect_num]  - torch.cat(self.current_nom_values[3])[:, :effect_num]  )) / effect_num
 
-                diff = mu_diff**2 + lam_diff**2
+                    diff = mu_diff**2 + lam_diff**2
 
             self.current_nom_values = [nom_s, nom_u, mu_list, lam_list]
 

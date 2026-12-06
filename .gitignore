@@ -18,6 +18,11 @@ log/
 *.pth
 !example/dune_train/model/usv_diff_model/model_5000.pth
 !example/dune_train/model/usv_wamv_model/model_5000.pth
+!example/dune_train/model/usv_wamv_hull_v2/model_5000.pth
+
+# Backups and training logs
+*.vrxbak
+example/dune_train/*.log
 
 # nested-repo history kept locally after flattening wamv_gz into this repo
 **/.git.bak/

@@ -10,11 +10,13 @@ Usage:
 
 from launch import LaunchDescription
 from launch.actions import (AppendEnvironmentVariable, DeclareLaunchArgument,
-                            IncludeLaunchDescription)
+                            EmitEvent, IncludeLaunchDescription)
 from launch.conditions import IfCondition
+from launch.events import Shutdown
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration, PathJoinSubstitution
 from launch_ros.actions import Node
+from launch_ros.parameter_descriptions import ParameterValue
 from launch_ros.substitutions import FindPackageShare
 
 
@@ -34,9 +36,19 @@ def generate_launch_description():
                 [pkg_neupan_wamv, 'config', 'planner_usv3dof.yaml']),
             description='NeuPAN planner yaml config'),
         DeclareLaunchArgument('rviz', default_value='true'),
-        # 演示/录制时建议 vision_detector:=hsv：世界中无船只目标，
-        # 关掉 CPU 开销大的 YOLO 通道，HSV 检测浮标更快更稳
+        DeclareLaunchArgument('headless', default_value='false'),
+        DeclareLaunchArgument(
+            'headless_rendering', default_value='false',
+            description='Use OGRE2 EGL without an X server; implies headless'),
+        # HSV covers the fixed orange buoy class. Demo vessel positions also
+        # arrive through odometry; use the YOLO channel for visual boat detection.
         DeclareLaunchArgument('vision_detector', default_value='both'),
+        DeclareLaunchArgument('require_vision', default_value='true',
+            description='Require fresh processed camera frames in this vision-dependent world'),
+        # This launch loads wamv_world.sdf, whose orange buoys are fixed models.
+        DeclareLaunchArgument(
+            'hsv_static_obstacles', default_value='true',
+            description='Treat HSV detections as fixed buoys in this world; disable for moving color targets'),
         # neupan 的依赖 (torch/cvxpy/...) 安装在 venv 中，节点必须用该解释器运行
         # (venv 需开启 include-system-site-packages 以便找到 rclpy)
         DeclareLaunchArgument(
@@ -51,6 +63,10 @@ def generate_launch_description():
         IncludeLaunchDescription(
             PythonLaunchDescriptionSource(
                 PathJoinSubstitution([pkg_wamv_gz, 'launch', 'wamv_launch.py'])),
+            launch_arguments={
+                'headless': LaunchConfiguration('headless'),
+                'headless_rendering': LaunchConfiguration('headless_rendering'),
+            }.items(),
         ),
 
         # bridge the simulation clock so all ROS nodes share gz sim time
@@ -60,6 +76,17 @@ def generate_launch_description():
             name='clock_bridge',
             arguments=['/clock@rosgraph_msgs/msg/Clock[gz.msgs.Clock'],
             output='screen',
+        ),
+
+        # A separate process revokes cached thrust if the controller stalls/exits.
+        Node(
+            package='neupan_wamv',
+            executable='thrust_guard',
+            name='thrust_guard',
+            output='screen',
+            parameters=[{'use_sim_time': True, 'command_timeout': 0.5}],
+            # A crashed guard cannot clear Gazebo's cached Float64 commands.
+            on_exit=[EmitEvent(event=Shutdown(reason='Thrust guard exited; stopping navigation'))],
         ),
 
         # NeuPAN 3-DOF MPC planner node
@@ -74,8 +101,15 @@ def generate_launch_description():
                 'planner_config': planner_config,
                 'odom_topic': '/wamv/ground_truth/odometry',
                 'scan_topic': '/wamv/sensors/front_lidar/scan',
-                'left_thrust_topic': '/wamv/thrusters/left/thrust',
-                'right_thrust_topic': '/wamv/thrusters/right/thrust',
+                'thrust_command_topic': '/wamv/thrusters/command',
+                'applied_thrust_topic': '/wamv/thrusters/applied',
+                'odom_timeout': 0.5,
+                'scan_timeout': 0.5,
+                'require_scan': True,
+                'require_vision': ParameterValue(LaunchConfiguration('require_vision'), value_type=bool),
+                # This world's fixed orange buoy class has radius 0.3 m.
+                'vision_static_object_radius': 0.3,
+                'vision_static_position_padding': 0.05,
                 'map_frame': 'map',
                 'base_frame': 'wamv/base_link',
                 'scan_offset': [0.7, 0.0, 0.0],
@@ -90,6 +124,10 @@ def generate_launch_description():
                 'colregs_t_horizon': 20.0,
                 'colregs_keep_radius': 4.5,
                 'colregs_act_range': 40.0,
+                # Demo target collision: centered 4 x 1.6 m box; circumscribed
+                # radius rounded up, plus position allowance. Update for other assets.
+                'target_footprint_radius': 2.155,
+                'target_footprint_padding': 0.05,
             }],
         ),
 
@@ -106,6 +144,8 @@ def generate_launch_description():
                 'image_topic': '/wamv/sensors/camera/front/image',
                 'camera_info_topic': '/wamv/sensors/camera/front/camera_info',
                 'depth_topic': '/wamv/sensors/camera/front/depth',
+                'odom_topic': '/wamv/ground_truth/odometry',
+                'water_level': 0.0,
                 'base_frame': 'wamv/base_link',
                 # depth (RGBD) ranging with IPM fallback; 'ipm' for legacy behavior
                 'ranging': 'depth_ipm',
@@ -118,6 +158,8 @@ def generate_launch_description():
                 'detector': vision_detector,
                 'hsv_lower': [5, 120, 120],
                 'hsv_upper': [25, 255, 255],
+                'hsv_static_obstacles': ParameterValue(
+                    LaunchConfiguration('hsv_static_obstacles'), value_type=bool),
                 'yolo_model': '',  # empty -> <package share>/models/yolo26n.pt
                 'yolo_conf': 0.4,
                 'yolo_imgsz': 416,

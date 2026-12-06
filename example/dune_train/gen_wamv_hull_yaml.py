@@ -1,11 +1,11 @@
 """Generate the DUNE training yaml from the WAM-V's Gazebo collision geometry.
 
-Parses every primitive collision in wamv.sdf (fixed-joint-lumped into the
-base frame), computes the exact 2D convex hull of the footprint, and writes
+Resolves every primitive collision through sdformat's semantic frame graph,
+computes a conservative 2D convex hull in the canonical link frame, and writes
 a training yaml whose `robot.vertices` are that hull. This keeps the DUNE
 obstacle encoder (and the planner's NRMP constraints) in sync with the shape
-Gazebo actually simulates -- the previous pentagon undershoots the real bow
-by ~0.4 m and overshoots the stern by ~1.2 m.
+Gazebo actually simulates. The generated configuration is for offline training;
+the running planner is updated only together with a validated matching checkpoint.
 
 Usage:
     python3 gen_wamv_hull_yaml.py
@@ -14,32 +14,73 @@ Usage:
 from pathlib import Path
 
 import numpy as np
-import xml.etree.ElementTree as ET
+from itertools import product
+
+import sdformat14 as sdf
+from gz.math7 import Pose3d, Vector3d
 
 WAMV_SDF = Path(__file__).parent.parent.parent / 'src/wamv_gz/models/wamv/wamv.sdf'
 OUT_YAML = Path(__file__).parent / 'usv_wamv_model.yaml'
 
 
+def _primitive_vertices(geometry, sides=64):
+    """Vertices of a 3D polytope containing the complete primitive.
+
+    The cylinder's radial polygon is circumscribed, not inscribed. Projecting
+    this containing prism after an arbitrary rotation still preserves coverage.
+    Unsupported shapes fail explicitly instead of silently shrinking the hull.
+    """
+    if geometry.type() == sdf.GeometryType.BOX:
+        size = geometry.box_shape().size()
+        return product((-size.x()/2, size.x()/2),
+                       (-size.y()/2, size.y()/2), (-size.z()/2, size.z()/2))
+    if geometry.type() == sdf.GeometryType.CYLINDER:
+        cylinder = geometry.cylinder_shape()
+        radius = cylinder.radius() / np.cos(np.pi / sides)
+        return ((radius*np.cos(a), radius*np.sin(a), z)
+                for a in np.linspace(0, 2*np.pi, sides, endpoint=False)
+                for z in (-cylinder.length()/2, cylinder.length()/2))
+    if geometry.type() == sdf.GeometryType.SPHERE:
+        radius = geometry.sphere_shape().radius()
+        return product((-radius, radius), repeat=3)
+    raise ValueError(f'Unsupported collision geometry: {geometry.type()}')
+
+
 def collision_points(sdf_path):
-    """Sample the footprint outline of every primitive collision (xy, base frame)."""
-    root = ET.parse(sdf_path).getroot()
+    """Conservative footprint vertices of all collisions in canonical-link XY."""
+    root = sdf.Root()
+    root.load(str(sdf_path))  # sdformat raises on malformed / unresolved frames
+    model = root.model()
+    if model is None:
+        raise ValueError('Expected a standalone SDF model')
+    base, relative_name = model.canonical_link_and_relative_name()
+    if base is None:
+        raise ValueError('Model has no canonical link')
+    owner = model
+    model_from_owner = Pose3d()
+    for name in relative_name.split('::')[:-1]:
+        owner = owner.model_by_name(name)
+        model_from_owner = model_from_owner * owner.semantic_pose().resolve('__model__')
+    base_from_model = (model_from_owner * base.semantic_pose().resolve('__model__')).inverse()
     pts = []
-    for coll in root.iter('collision'):
-        geo = coll.find('geometry')
-        if geo is None:
-            continue
-        pose = [float(v) for v in coll.findtext('pose', '0 0 0 0 0 0').split()]
-        pose += [0.0] * (6 - len(pose))
-        box, cyl = geo.find('box'), geo.find('cylinder')
-        if box is not None:
-            sx, sy = [float(t) for t in box.find('size').text.split()[:2]]
-            for dx in (-sx / 2, sx / 2):
-                for dy in (-sy / 2, sy / 2):
-                    pts.append((pose[0] + dx, pose[1] + dy))
-        elif cyl is not None:
-            r = float(cyl.find('radius').text)
-            for a in np.linspace(0, 2 * np.pi, 32, endpoint=False):
-                pts.append((pose[0] + r * np.cos(a), pose[1] + r * np.sin(a)))
+
+    def collect(current, model_from_current):
+        for i in range(current.link_count()):
+            link = current.link_by_index(i)
+            for j in range(link.collision_count()):
+                collision = link.collision_by_index(j)
+                transform = (base_from_model * model_from_current
+                             * collision.semantic_pose().resolve('__model__'))
+                for point in _primitive_vertices(collision.geometry()):
+                    p = transform.rot().rotate_vector(Vector3d(*point)) + transform.pos()
+                    pts.append((p.x(), p.y()))
+        for i in range(current.model_count()):
+            child = current.model_by_index(i)
+            collect(child, model_from_current * child.semantic_pose().resolve('__model__'))
+
+    collect(model, Pose3d())
+    if not pts:
+        raise ValueError('Model has no supported collision geometry')
     return np.array(pts)
 
 
@@ -83,6 +124,8 @@ def simplify_hull(hull, target):
     first. Keeps the NRMP constraint count (and the DUNE output dim) small
     enough for the 10 Hz control loop.
     """
+    if target < 3:
+        raise ValueError('A polygon must have at least three vertices')
     hull = [np.array(v) for v in hull]
     while len(hull) > target:
         n = len(hull)
@@ -91,6 +134,11 @@ def simplify_hull(hull, target):
             w = _line_intersection(hull[(i - 1) % n], hull[i],
                                    hull[(i + 1) % n], hull[(i + 2) % n])
             if w is None:
+                continue
+            candidate = list(hull)
+            candidate[i] = w
+            del candidate[(i + 1) % n]
+            if not contains_all(candidate, hull):
                 continue
             # area of the triangle added by the merge
             a = hull[i] - w
@@ -122,16 +170,20 @@ def main():
     exact = convex_hull(pts)
     hull = simplify_hull(exact, target=12)
     assert contains_all(hull, pts), 'simplified hull lost coverage'
-    print(f'hull: {len(exact)} exact -> {len(hull)} simplified vertices, '
+    print(f'hull: {len(exact)} envelope -> {len(hull)} simplified vertices, '
           f'x [{hull[:,0].min():.2f},{hull[:,0].max():.2f}], '
           f'y [{hull[:,1].min():.2f},{hull[:,1].max():.2f}]')
 
+    # Tiny outward allowance protects coverage when serialized decimal values
+    # are parsed again. Both consumers receive exactly the same coordinates.
+    center = hull.mean(axis=0)
+    hull = center + (hull-center) * (1 + 1e-9)
     vert_lines = ',\n    '.join(
-        '[{:.4f}, {:.4f}]'.format(x, y) for x, y in hull)
+        '[{:.12f}, {:.12f}]'.format(x, y) for x, y in hull)
 
     OUT_YAML.write_text(f"""\
 # DUNE training config for the WAM-V hull encoder.
-# robot.vertices: exact convex hull of the collision primitives in wamv.sdf,
+# robot.vertices: conservative convex footprint of collision primitives in wamv.sdf,
 # generated by gen_wamv_hull_yaml.py -- do not edit by hand; regenerate when
 # the Gazebo model changes. Must stay identical to the `robot.vertices` in
 # src/neupan_wamv/config/planner_usv3dof.yaml (the runtime G must equal the
@@ -141,7 +193,7 @@ robot:
   vertices: [
     {vert_lines}
   ]
-  name: "usv_wamv_model"
+  name: "usv_wamv_hull_v2"
 
 train:
   direct_train: true
@@ -157,6 +209,7 @@ train:
   decay_freq: 1500
 """)
     print(f'wrote {OUT_YAML}')
+    print('Train and validate a matching checkpoint before updating planner vertices and checkpoint together.')
 
 
 if __name__ == '__main__':

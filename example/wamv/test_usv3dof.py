@@ -10,11 +10,13 @@ Run:
 """
 
 import time
+from pathlib import Path
 import numpy as np
 
 from neupan import neupan
+from neupan.geometry import hull_clearance, swept_hull_clearance
 
-CONFIG = "/home/lee/gazebo_pro/src/neupan_wamv/config/planner_usv3dof.yaml"
+CONFIG = str(Path(__file__).resolve().parents[2] / 'src/neupan_wamv/config/planner_usv3dof.yaml')
 
 
 def make_obstacle_points():
@@ -47,7 +49,7 @@ def main():
     dt = planner.dt
     max_steps = 600
     solve_times = []
-    min_obs_dist = np.inf
+    min_obs_dist = hull_clearance(state, points, robot.vertices)
 
     for step in range(max_steps):
         tic = time.time()
@@ -62,12 +64,15 @@ def main():
             print(f"[step {step}] planner stop (min distance below threshold)")
             break
 
-        # propagate the plant with the same 3-DOF dynamics
+        # Record the actual plant input, including for the next first-step rate
+        # constraint. In ROS this feedback comes from the publication/guard path.
+        planner.set_applied_control(action)
+        previous_state = state.copy()
         state = robot.usv_motion_model(state, action, dt)
 
-        # distance from boat center to nearest obstacle point
-        d = np.min(np.linalg.norm(points - state[0:2], axis=0))
+        d = swept_hull_clearance(previous_state, state, points, robot.vertices)
         min_obs_dist = min(min_obs_dist, d)
+        assert d > 0., f'FAILED: hull contact during step {step}, clearance={d:.4f} m'
 
         if step % 20 == 0:
             print(
@@ -84,11 +89,11 @@ def main():
     print(f"steps:               {step + 1}")
     print(f"arrived:             {info['arrive']}")
     print(f"final dist to goal:  {final_dist:.2f} m")
-    print(f"min obstacle dist:   {min_obs_dist:.2f} m (boat center)")
+    print(f"min hull clearance:  {min_obs_dist:.2f} m (swept hull lower bound)")
     print(f"solve time mean/max: {np.mean(solve_times)*1000:.1f} / {np.max(solve_times)*1000:.1f} ms")
 
     assert info["arrive"] or final_dist < 2.0, "FAILED: did not reach the goal"
-    assert min_obs_dist > 1.2, "FAILED: hull collided with obstacles (half width 1.2 m)"
+    assert min_obs_dist > 0., "FAILED: hull collided with obstacles"
     assert np.mean(solve_times) < 0.1, "FAILED: mean solve time exceeds 0.1 s budget"
     print("ALL CHECKS PASSED")
 

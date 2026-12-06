@@ -1,15 +1,11 @@
 """
-Vision obstacle detector for the WAM-V USV (mock detector + IPM ranging).
+Vision obstacle detector for the WAM-V USV (HSV/YOLO with depth/IPM ranging).
 
 Pipeline:
     1. subscribe the bow camera image + camera_info (intrinsics fx/fy/cx/cy)
-    2. detect obstacles with an HSV color-threshold mock detector
-       (placeholder for a future YOLO model -- same BBox interface)
-    3. inverse perspective mapping (IPM): assume the obstacle sits on the
-       water plane (z = water_z in base frame); cast a ray through the
-       bottom-center pixel of each BBox, rotate it from the optical frame
-       through the camera pitch into wamv/base_link, and intersect it with
-       the water plane to recover a pseudo-3D point (x, y, water_z)
+    2. detect obstacles with HSV and/or YOLO
+    3. use time-matched depth, or intersect the pixel ray with the world
+       water plane using the full boat pose at the RGB image timestamp
     4. publish the points as PointCloud2 in the base frame, plus a debug
        image with the detections drawn
 
@@ -24,6 +20,7 @@ Publishes:
 
 import math
 import os
+from collections import deque
 from pathlib import Path
 
 import cv2
@@ -33,8 +30,11 @@ from ament_index_python.packages import get_package_share_directory
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.qos import QoSProfile, ReliabilityPolicy
-from sensor_msgs.msg import CameraInfo, Image, PointCloud2
+from nav_msgs.msg import Odometry
+from sensor_msgs.msg import CameraInfo, Image, PointCloud2, PointField
 from sensor_msgs_py import point_cloud2 as pc2
+
+from neupan_wamv.pose_history import PoseHistory, stamp_to_ns
 
 # cv_bridge ships a compiled extension built against the system numpy (1.x);
 # under the venv numpy 2.x it may fail to import -- fall back to a manual
@@ -79,6 +79,7 @@ class VisionDetectorNode(Node):
         self.declare_parameter('image_topic', '/wamv/sensors/camera/front/image')
         self.declare_parameter('camera_info_topic', '/wamv/sensors/camera/front/camera_info')
         self.declare_parameter('depth_topic', '/wamv/sensors/camera/front/depth')
+        self.declare_parameter('odom_topic', '/wamv/ground_truth/odometry')
         self.declare_parameter('obstacle_topic', '/wamv/perception/vision_obstacles')
         self.declare_parameter('debug_image_topic', '/wamv/perception/detection_image')
         self.declare_parameter('base_frame', 'wamv/base_link')
@@ -87,7 +88,10 @@ class VisionDetectorNode(Node):
         self.declare_parameter('cam_y', 0.1)
         self.declare_parameter('cam_z', 1.5)
         self.declare_parameter('cam_pitch', 0.261799)   # rad, positive = looking down
-        self.declare_parameter('water_z', 0.0)          # water plane height in base frame
+        self.declare_parameter('water_level', 0.0)     # water plane height in world frame
+        self.declare_parameter('depth_sync_tolerance', 0.035)  # s, RGB/depth stamp difference
+        self.declare_parameter('sync_wait', 0.05)      # s, allow matching depth to arrive
+        self.declare_parameter('image_max_age', 0.5)   # s, expire pending images
         # detector backends:
         #   'hsv'    -- color threshold (orange buoys, not in COCO)
         #   'yolo26' -- Ultralytics YOLO26 (COCO classes, e.g. boat)
@@ -96,6 +100,9 @@ class VisionDetectorNode(Node):
         # detection (HSV threshold detector, default: orange buoys)
         self.declare_parameter('hsv_lower', [5, 120, 120])
         self.declare_parameter('hsv_upper', [25, 255, 255])
+        # Opt in only when the configured color class represents fixed objects.
+        # Color alone does not establish that an obstacle is stationary.
+        self.declare_parameter('hsv_static_obstacles', False)
         # YOLO26 channel
         self.declare_parameter('yolo_model', '')  # resolved relative to package share dir if empty
         self.declare_parameter('yolo_conf', 0.4)
@@ -105,7 +112,7 @@ class VisionDetectorNode(Node):
         # ranging backend:
         #   'depth' -- RGBD/stereo depth lookup (works for obstacles above the
         #              waterline too, unaffected by boat pitch)
-        #   'ipm'   -- inverse perspective mapping (assumes obstacle on water z=0)
+        #   'ipm'   -- inverse perspective mapping onto world water_level
         #   'depth_ipm' -- depth when valid, fall back to IPM otherwise (default)
         self.declare_parameter('ranging', 'depth_ipm')
         self.declare_parameter('depth_patch', 5)        # px half-size of bbox-center depth sampling patch
@@ -129,9 +136,13 @@ class VisionDetectorNode(Node):
             self.get_parameter('cam_z').value,
         ]).reshape(3, 1)
         pitch = self.get_parameter('cam_pitch').value
-        self.water_z = self.get_parameter('water_z').value
+        self.water_level = self.get_parameter('water_level').value
+        self.depth_sync_ns = int(self.get_parameter('depth_sync_tolerance').value * 1e9)
+        self.sync_wait_ns = int(self.get_parameter('sync_wait').value * 1e9)
+        self.image_max_age_ns = int(self.get_parameter('image_max_age').value * 1e9)
         self.hsv_lower = np.array(self.get_parameter('hsv_lower').value, dtype=np.uint8)
         self.hsv_upper = np.array(self.get_parameter('hsv_upper').value, dtype=np.uint8)
+        self.hsv_static_obstacles = self.get_parameter('hsv_static_obstacles').value
         self.min_bbox_area = self.get_parameter('min_bbox_area').value
         self.max_range = self.get_parameter('max_range').value
         self.min_range = self.get_parameter('min_range').value
@@ -140,7 +151,12 @@ class VisionDetectorNode(Node):
         self.use_mock_bbox = self.get_parameter('use_mock_bbox').value
         self.ranging = self.get_parameter('ranging').value
         self.depth_patch = int(self.get_parameter('depth_patch').value)
-        self.depth_img = None  # latest depth frame (float32 metres, HxW)
+        self.depth_img = None  # depth paired with the image currently being processed
+        self.depth_frames = deque(maxlen=16)
+        self.pending_images = deque(maxlen=3)
+        self.pose_history = PoseHistory()
+        self.image_pose = None
+        self._stream_stamps = {}
 
         # rotation optical frame -> camera body frame
         # (optical: x right, y down, z forward; body: x forward, y left, z up)
@@ -195,6 +211,9 @@ class VisionDetectorNode(Node):
         self.create_subscription(
             Image, self.get_parameter('image_topic').value,
             self.image_callback, sensor_qos)
+        self.create_subscription(
+            Odometry, self.get_parameter('odom_topic').value,
+            self.odom_callback, sensor_qos)
         if self.ranging in ('depth', 'depth_ipm'):
             self.create_subscription(
                 Image, self.get_parameter('depth_topic').value,
@@ -204,6 +223,7 @@ class VisionDetectorNode(Node):
             PointCloud2, self.get_parameter('obstacle_topic').value, 5)
         self.debug_pub = self.create_publisher(
             Image, self.get_parameter('debug_image_topic').value, 2)
+        self.create_timer(0.02, self.process_pending_images)
 
         self.get_logger().info(
             f'vision detector ready: ranging={self.ranging}, pitch={pitch:.3f} rad, '
@@ -211,6 +231,35 @@ class VisionDetectorNode(Node):
             f'waiting for camera_info...')
 
     # ---------------- callbacks ----------------
+
+    def observe_stamp(self, stream, stamp_ns):
+        previous = self._stream_stamps.get(stream)
+        if previous is not None and stamp_ns < previous:
+            # Every stream belongs to the same simulation epoch. Clearing all
+            # stream stamps prevents a second callback from resetting it again.
+            self.pose_history.clear()
+            self.depth_frames.clear()
+            self.pending_images.clear()
+            self.depth_img = None
+            self.image_pose = None
+            self.last_stamp_sec = -1.0
+            self._stream_stamps.clear()
+            self.get_logger().warn('sim time moved backwards; cleared perception history')
+        self._stream_stamps[stream] = stamp_ns
+
+    def odom_callback(self, msg: Odometry):
+        stamp_ns = stamp_to_ns(msg.header.stamp)
+        p, q = msg.pose.pose.position, msg.pose.pose.orientation
+        pos = np.array([p.x, p.y, p.z], dtype=float)
+        quat = np.array([q.x, q.y, q.z, q.w], dtype=float)
+        norm = np.linalg.norm(quat)
+        if not np.all(np.isfinite(pos)) or not np.isfinite(norm) or norm < 1e-12:
+            self.get_logger().warn('pose must have finite position and a nonzero quaternion',
+                                   throttle_duration_sec=1.0)
+            return
+        self.observe_stamp('odom', stamp_ns)
+        self.pose_history.add(stamp_ns, pos, quat)
+        self.process_pending_images()
 
     def camera_info_callback(self, msg: CameraInfo):
         if self.fx is None:
@@ -221,6 +270,7 @@ class VisionDetectorNode(Node):
                 f'cx={self.cx:.1f} cy={self.cy:.1f}')
 
     def depth_callback(self, msg: Image):
+        stamp_ns = stamp_to_ns(msg.header.stamp)
         # gz rgbd depth is 32FC1 in metres; manual decode avoids cv_bridge
         if msg.encoding in ('32FC1', '32FC'):
             depth = np.frombuffer(msg.data, dtype=np.float32).reshape(msg.height, msg.width)
@@ -229,34 +279,72 @@ class VisionDetectorNode(Node):
         else:
             self.get_logger().warn(f'unsupported depth encoding: {msg.encoding}', once=True)
             return
-        self.depth_img = depth
+        self.observe_stamp('depth', stamp_ns)
+        self.depth_frames.append((stamp_ns, depth))
+        self.process_pending_images()
+
+    def depth_for_stamp(self, stamp_ns):
+        if not self.depth_frames:
+            return None
+        depth_stamp, depth = min(self.depth_frames, key=lambda pair: abs(pair[0]-stamp_ns))
+        return depth if abs(depth_stamp-stamp_ns) <= self.depth_sync_ns else None
 
     def image_callback(self, msg: Image):
+        stamp_ns = stamp_to_ns(msg.header.stamp)
+        self.observe_stamp('rgb', stamp_ns)
         if self.fx is None:
             return
 
         # throttle: the camera runs at 30 Hz, the planner only needs ~10 Hz
         stamp = msg.header.stamp.sec + msg.header.stamp.nanosec * 1e-9
-        if stamp < self.last_stamp_sec:
-            # sim time jumped backwards (Gazebo world reset) -- re-arm the
-            # throttle, otherwise every frame is rejected until a restart
-            self.get_logger().warn('sim time jumped backwards (world reset?), re-arming throttle')
-            self.last_stamp_sec = -1.0
         if stamp - self.last_stamp_sec < self.min_period:
             return
         self.last_stamp_sec = stamp
+        self.pending_images.append(msg)
+        self.process_pending_images()
+
+    def process_pending_images(self):
+        while self.pending_images:
+            msg = self.pending_images[0]
+            stamp_ns = stamp_to_ns(msg.header.stamp)
+            age_ns = self.get_clock().now().nanoseconds - stamp_ns
+            if age_ns > self.image_max_age_ns:
+                self.pending_images.popleft()
+                continue
+            pose = self.pose_history.lookup(stamp_ns)
+            if pose is None:
+                return  # wait for the odometry sample on the other side
+            depth = self.depth_for_stamp(stamp_ns)
+            if (self.ranging in ('depth', 'depth_ipm') and depth is None
+                    and age_ns < self.sync_wait_ns):
+                return
+            self.pending_images.popleft()
+            self.image_pose = pose
+            self.depth_img = depth
+            self.process_image(msg)
+
+    def process_image(self, msg):
 
         if self.bridge is not None:
             frame = self.bridge.imgmsg_to_cv2(msg, desired_encoding='bgr8')
         else:
             frame = imgmsg_to_bgr(msg)
 
+        # Clear provenance before calling the public bbox-only detector interface,
+        # so a legacy override cannot reuse a preceding frame's static hints.
+        self._bbox_static_hints = []
         bboxes = self.detect(frame)
+        hints = self._bbox_static_hints
+        if len(hints) != len(bboxes):
+            hints = [0.0] * len(bboxes)
 
         points = []
+        point_hints = []
         self._dbg_src = []  # per-point ranging source for diagnostics
-        for bbox in bboxes:
-            points += self.bbox_to_base(bbox)
+        for bbox, static_hint in zip(bboxes, hints):
+            bbox_points = self.bbox_to_base(bbox)
+            points += bbox_points
+            point_hints += [static_hint] * len(bbox_points)
 
         if bboxes:
             depth_state = 'no-depth-msg' if self.depth_img is None else 'depth-ok'
@@ -265,7 +353,7 @@ class VisionDetectorNode(Node):
                 f'{len(bboxes)} bbox -> {len(points)} pts | depth:{depth_state} | src:{srcs}',
                 throttle_duration_sec=1.0)
 
-        self.publish_cloud(points, msg.header.stamp)
+        self.publish_cloud(points, msg.header.stamp, point_hints)
         self.publish_debug(frame, bboxes, points, msg.header.stamp)
 
     # ---------------- ranging (depth-first, IPM fallback) ----------------
@@ -325,25 +413,30 @@ class VisionDetectorNode(Node):
         rng = math.hypot(p[0, 0], p[1, 0])
         if rng > self.max_range or rng < self.min_range:
             return None
-        # project onto the water plane: NeuPAN consumes a 2D point cloud,
-        # the (x, y) is what matters for collision avoidance
-        return np.array([p[0, 0], p[1, 0], self.water_z])
+        # Keep height until fusion rotates this full point into the world.
+        return p[:, 0]
 
     # ---------------- detection (hsv + yolo26 dual channel) ----------------
 
     def detect(self, frame):
         """Run the enabled detector channels, return [(x, y, w, h), ...] bboxes."""
         bboxes = []
+        self._bbox_static_hints = []
 
         if self.detector in ('hsv', 'both'):
-            bboxes += self.detect_hsv(frame)
+            hsv_bboxes = self.detect_hsv(frame)
+            bboxes += hsv_bboxes
+            self._bbox_static_hints += [float(self.hsv_static_obstacles)] * len(hsv_bboxes)
         if self.yolo is not None:
-            bboxes += self.detect_yolo(frame)
+            yolo_bboxes = self.detect_yolo(frame)
+            bboxes += yolo_bboxes
+            self._bbox_static_hints += [0.0] * len(yolo_bboxes)
 
         if not bboxes and self.use_mock_bbox:
             # fixed fake detection at the image center-bottom area (pipeline test)
             h_img, w_img = frame.shape[:2]
             bboxes.append((w_img // 2 - 40, int(h_img * 0.62), 80, 60))
+            self._bbox_static_hints.append(0.0)
 
         return bboxes
 
@@ -381,35 +474,50 @@ class VisionDetectorNode(Node):
 
     def pixel_to_base(self, u, v):
         """
-        Cast the pixel ray onto the water plane z = water_z (base frame).
-        Returns np.array([x, y, water_z]) or None if the ray does not hit the
-        plane in front of the camera (above horizon) or exceeds max_range.
+        Intersect the image-time ray with world z = water_level.
+        Return a full base-frame point for the subsequent world transform.
         """
+        if self.image_pose is None:
+            return None
         d_optical = np.array([[(u - self.cx) / self.fx],
                               [(v - self.cy) / self.fy],
                               [1.0]])
         d_base = self.R_base_optical @ d_optical
 
-        dz = d_base[2, 0]
+        rotation = self.image_pose.rotation
+        camera_world = self.image_pose.position + rotation @ self.cam_pos[:, 0]
+        direction_world = rotation @ d_base[:, 0]
+        dz = direction_world[2]
         if dz > -1e-6:
             return None  # ray points at/above the horizon, never hits the water
 
-        s = (self.water_z - self.cam_pos[2, 0]) / dz
+        s = (self.water_level - camera_world[2]) / dz
+        if s <= 0:
+            return None
         p = self.cam_pos + s * d_base
 
         rng = math.hypot(p[0, 0], p[1, 0])
         if rng > self.max_range or rng < self.min_range:
             return None
 
-        return np.array([p[0, 0], p[1, 0], self.water_z])
+        return p[:, 0]
 
     # ---------------- publishers ----------------
 
-    def publish_cloud(self, points, stamp):
+    def publish_cloud(self, points, stamp, static_hints=None):
+        """Publish xyz plus an explicit static claim; legacy calls mean unknown."""
         header_cloud = PointCloud2().header
         header_cloud.frame_id = self.base_frame
         header_cloud.stamp = stamp
-        cloud = pc2.create_cloud_xyz32(header_cloud, points)
+        xyz = np.asarray(points, dtype=np.float32).reshape(-1, 3)
+        hints = (np.zeros(len(xyz), dtype=np.float32) if static_hints is None
+                 else np.asarray(static_hints, dtype=np.float32).reshape(-1))
+        if len(hints) != len(xyz):
+            raise ValueError('static hints must match the published point count')
+        fields = [PointField(name=name, offset=4*i, datatype=PointField.FLOAT32, count=1)
+                  for i, name in enumerate(('x', 'y', 'z', 'static_hint'))]
+        values = np.column_stack((xyz, (hints == 1.0).astype(np.float32)))
+        cloud = pc2.create_cloud(header_cloud, fields, values)
         self.cloud_pub.publish(cloud)
 
     def publish_debug(self, frame, bboxes, points, stamp):

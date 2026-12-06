@@ -26,9 +26,11 @@ from neupan.configuration import np_to_tensor, to_device
 from neupan.util import time_it, file_check, repeat_mk_dirs
 from typing import Optional
 import sys
+import numpy as np
+from neupan.obstacles import point_groups_array, point_radii_array, select_by_clearance, signed_hull_distances
 class DUNE(torch.nn.Module):
 
-    def __init__(self, receding: int=10, checkpoint =None, robot=None, dune_max_num: int=100, train_kwargs: Optional[dict]=None) -> None:
+    def __init__(self, receding: int=10, checkpoint =None, robot=None, dune_max_num: int=100, train_kwargs: Optional[dict]=None, nrmp_max_num=None) -> None:
         super(DUNE, self).__init__()
 
         if train_kwargs is None:
@@ -39,6 +41,9 @@ class DUNE(torch.nn.Module):
 
         self.T = receding
         self.max_num = dune_max_num
+        self.nrmp_max_num = dune_max_num if nrmp_max_num is None else nrmp_max_num
+        self.nrmp_point_groups = []
+        self.nrmp_point_radii = []
 
         self.robot = robot
 
@@ -56,7 +61,7 @@ class DUNE(torch.nn.Module):
 
         
     @time_it('- dune forward')
-    def forward(self, point_flow: list[torch.Tensor], R_list: list[torch.Tensor], obs_points_list: list[torch.Tensor]=[]) -> tuple[list[torch.Tensor], list[torch.Tensor], list[torch.Tensor]]:
+    def forward(self, point_flow: list[torch.Tensor], R_list: list[torch.Tensor], obs_points_list: list[torch.Tensor]=[], point_groups=None, point_radii=None) -> tuple[list[torch.Tensor], list[torch.Tensor], list[torch.Tensor]]:
 
         '''
         map point flow to the latent distance features: lam, mu
@@ -73,6 +78,12 @@ class DUNE(torch.nn.Module):
         '''
 
         mu_list, lam_list, sort_point_list = [], [], []
+        groups = point_groups_array(point_groups, point_flow[0].shape[1])
+        radii = point_radii_array(point_radii, point_flow[0].shape[1])
+        radii_tensor = torch.as_tensor(radii, dtype=point_flow[0].dtype,
+                                      device=point_flow[0].device)
+        self.nrmp_point_groups = []
+        self.nrmp_point_radii = []
         self.obstacle_points = obs_points_list[0] # current obstacle points considered in the dune at time 0
 
         total_points = torch.hstack(point_flow)
@@ -92,12 +103,26 @@ class DUNE(torch.nn.Module):
                 mu = mu.unsqueeze(1)
                 lam = lam.unsqueeze(1)
 
-            distance = self.cal_objective_distance(mu, p0)
+            # A disk's support in the learned separating direction is
+            # radius*||lambda||, including non-unit approximate network duals.
+            distance = self.cal_objective_distance(mu, p0)-radii_tensor*torch.linalg.vector_norm(lam, dim=0)
 
             if index == 0: 
-                self.min_distance = torch.min(distance) 
+                self.min_distance = torch.min(distance).detach()
             
-            sort_indices = torch.argsort(distance)
+            # NRMP only consumes a prefix. Preserve risk representatives from
+            # each target at this second budget, not merely at the DUNE input.
+            points_np = obs_points_list[index].detach().cpu().numpy()
+            exact = signed_hull_distances(p0.detach().cpu().numpy(), self.robot.vertices)-radii
+            prefix = select_by_clearance(points_np, None, exact,
+                min(self.nrmp_max_num, num_points), groups, coverage_fraction=0., point_radii=radii)
+            chosen = np.zeros(num_points, dtype=bool); chosen[prefix] = True
+            remainder = np.flatnonzero(~chosen)
+            remainder = remainder[np.argsort(distance.detach().cpu().numpy()[remainder], kind='stable')]
+            order = np.r_[prefix, remainder]
+            sort_indices = torch.as_tensor(order, dtype=torch.long, device=mu.device)
+            self.nrmp_point_groups.append(groups[prefix].copy())
+            self.nrmp_point_radii.append(radii_tensor[sort_indices])
 
             mu_list.append(mu[:, sort_indices])
             lam_list.append(lam[:, sort_indices])

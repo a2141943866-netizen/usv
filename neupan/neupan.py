@@ -83,7 +83,17 @@ class neupan(torch.nn.Module):
 
         self.pan = PAN(receding, step_time, self.robot, **pan_kwargs)
 
-        self.info = {"stop": False, "arrive": False, "collision": False}
+        self.info = self._empty_info()
+
+    def _empty_info(self):
+        """A new result has no trajectory or distance certificate until solved."""
+        info = dict(stop=False, arrive=False, collision=False, optimized=False,
+                    state_tensor=None, vel_tensor=None, distance_tensor=None,
+                    ref_state_tensor=None, ref_speed_tensor=None,
+                    ref_state_list=[], opt_state_list=[])
+        if self.robot.kinematics == 'usv':
+            info.update(left_thrust=0., right_thrust=0.)
+        return info
 
     @classmethod
     def init_from_yaml(cls, yaml_file, **kwargs):
@@ -102,12 +112,16 @@ class neupan(torch.nn.Module):
         return cls(**config)
 
     @time_it("neupan forward")
-    def forward(self, state, points, velocities=None):
+    def forward(self, state, points, velocities=None, point_groups=None, point_radii=None):
         """
         state: current state of the robot, matrix (3, 1), x, y, theta;
                for the usv 3-DOF kinematics, matrix (6, 1), x, y, psi, u, v, r
         points: current input obstacle point positions, matrix (2, N), N is the number of obstacle points.
         velocities: current velocity of each obstacle point, matrix (2, N), N is the number of obstacle points. vx, vy
+        point_groups: optional integer (N,) provenance; negative=untracked,
+                      nonnegative IDs associate echoes and rule points of a target.
+        point_radii: optional nonnegative (N,) disk support around each point;
+                     None retains the legacy zero-radius point model.
         """
 
         assert state.shape[0] >= 3
@@ -124,8 +138,13 @@ class neupan(torch.nn.Module):
                 state[3, 0] = np.clip(state[3, 0], -self.robot.max_speed[0, 0], self.robot.max_speed[0, 0])
                 state[5, 0] = np.clip(state[5, 0], -self.robot.max_speed[1, 0], self.robot.max_speed[1, 0])
 
-        if self.ipath.check_arrive(state):
-            self.info["arrive"] = True
+        # Arrival describes this observation. A boat may coast or drift out of
+        # the goal region; consumers must then receive recovery control again.
+        self.info = self._empty_info()
+        self.info["arrive"] = self.ipath.check_arrive(state)
+        if self.info["arrive"]:
+            self.cur_vel_array = np.zeros_like(self.cur_vel_array)
+            self.pan.reset()
             return np.zeros((2, 1)), self.info
 
         nom_input_np = self.ipath.generate_nom_ref_state(
@@ -140,7 +159,8 @@ class neupan(torch.nn.Module):
         )
 
         opt_state_tensor, opt_vel_tensor, opt_distance_tensor = self.pan(
-            *nom_input_tensor, obstacle_points_tensor, point_velocities_tensor
+            *nom_input_tensor, obstacle_points_tensor, point_velocities_tensor,
+            point_groups=point_groups, point_radii=point_radii
         )
 
         opt_state_np, opt_vel_np = tensor_to_np(opt_state_tensor), tensor_to_np(
@@ -149,6 +169,7 @@ class neupan(torch.nn.Module):
 
         self.cur_vel_array = opt_vel_np
 
+        self.info['optimized'] = True
         self.info["state_tensor"] = opt_state_tensor
         self.info["vel_tensor"] = opt_vel_tensor
         self.info["distance_tensor"] = opt_distance_tensor
@@ -299,9 +320,7 @@ class neupan(torch.nn.Module):
 
         point_array = np.hstack(point_cloud)
         s_trans, s_R = get_transform(np.c_[scan_offset])
-        temp_points = s_R.T @ (
-            point_array - s_trans
-        )  # points in the robot state coordinate
+        temp_points = s_R @ point_array + s_trans
 
         trans, R = get_transform(state)
         points = (R @ temp_points + trans)[:, ::down_sample]
@@ -315,13 +334,27 @@ class neupan(torch.nn.Module):
         self.pan.dune_layer.train_dune(self.dune_train_kwargs)
 
 
+    def set_applied_control(self, control):
+        """Record the last thrust actually sent to the actuators (left, right).
+
+        Call after safety overrides, braking, or normal publication. Solving a
+        trajectory does not imply that its proposed first control was applied.
+        """
+        if self.robot.kinematics != 'usv':
+            return
+        control = np.asarray(control, dtype=float)
+        if control.size != 2 or not np.isfinite(control).all():
+            raise ValueError('applied control must contain two finite thrust values')
+        self.robot.previous_control = control.reshape(2, 1).copy()
+
     def reset(self):
         self.ipath.point_index = 0
         self.ipath.curve_index = 0
         self.ipath.arrive_flag = False
-        self.info["stop"] = False
-        self.info["arrive"] = False
+        self.info = self._empty_info()
         self.cur_vel_array = np.zeros_like(self.cur_vel_array)
+        self.pan.reset()
+        # A path reset does not change the actuator output; retain its feedback.
 
     def set_initial_path(self, path):
 

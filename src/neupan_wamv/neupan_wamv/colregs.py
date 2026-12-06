@@ -93,6 +93,10 @@ class ColregsLayer:
 
     # ---------------- risk assessment ----------------
 
+    def reset(self):
+        """Forget encounters when the simulation starts a new time epoch."""
+        self._engaged.clear()
+
     @staticmethod
     def cpa(p_rel, v_rel):
         """Closest point of approach. Returns (dcpa, tcpa)."""
@@ -146,11 +150,11 @@ class ColregsLayer:
 
     # ---------------- maneuver -> virtual points ----------------
 
-    def virtual_points(self, own_state, targets):
+    def virtual_points(self, own_state, targets, return_groups=False):
         """
         Build COLREGs virtual obstacle points (world frame) + their velocities.
 
-        own_state: (>=4,1) [x, y, psi, u, ...] -- surge u used for own velocity
+        own_state: (>=4,1) [x, y, psi, u, v, ...] -- body surge and sway
         targets: list[TargetVessel]
 
         Returns (points (2,N), velocities (2,N), infos) or (None, None, []) if idle.
@@ -158,9 +162,11 @@ class ColregsLayer:
         own_p = own_state[0:2].reshape(2, 1)
         own_psi = float(own_state[2, 0])
         u = float(own_state[3, 0]) if own_state.shape[0] > 3 else 0.0
-        own_v = np.array([[u * math.cos(own_psi)], [u * math.sin(own_psi)]])
+        v = float(own_state[4, 0]) if own_state.shape[0] > 4 else 0.0
+        c, s = math.cos(own_psi), math.sin(own_psi)
+        own_v = np.array([[u*c - v*s], [u*s + v*c]])
 
-        pts_list, vel_list, infos = [], [], []
+        pts_list, vel_list, infos, groups = [], [], [], []
 
         # Prune stale latches for vessels no longer tracked
         active_names = {tgt.name for tgt in targets}
@@ -169,12 +175,13 @@ class ColregsLayer:
         for tgt in targets:
             rng = float(np.linalg.norm(tgt.p - own_p))
 
-            # always keep clear of the hull (low boats are a lidar blind spot,
-            # like the buoys) -- a moving keep-clear ring guarantees standoff
+            # Add a sampled moving buffer (low boats can be a lidar blind spot).
+            # Its finite points and the planner's soft penalties need geometric validation.
             if rng < self.keep_range:
                 ring = self._keep_clear_ring(tgt)
                 pts_list.append(ring)
                 vel_list.append(np.repeat(tgt.v, ring.shape[1], axis=1))
+                groups.extend([tgt.name]*ring.shape[1])
 
             # latch the encounter: classify once when risk first appears and
             # hold it until the pass completes, so the maneuver does not
@@ -226,15 +233,18 @@ class ColregsLayer:
             if p is not None:
                 pts_list.append(p)
                 vel_list.append(v)
+                groups.extend([tgt.name]*p.shape[1])
             infos.append((tgt.name, situation, "give_way"))
 
         if not pts_list:
-            return None, None, infos
+            result = (None, None, infos)
+        else:
+            result = (np.hstack(pts_list), np.hstack(vel_list), infos)
 
-        return np.hstack(pts_list), np.hstack(vel_list), infos
+        return (*result, np.asarray(groups, dtype=object)) if return_groups else result
 
     def _keep_clear_ring(self, tgt: TargetVessel):
-        """A ring of points around the target -> guarantees a standoff radius."""
+        """Sample a virtual buffer around the target; validate actual hull clearance."""
         ang = np.linspace(0.0, 2 * math.pi, self.n_ring, endpoint=False)
         ring = self.keep_radius * np.vstack([np.cos(ang), np.sin(ang)])
         return tgt.p + ring
@@ -262,10 +272,8 @@ class ColregsLayer:
         line -- inside the planner's d_max reach of the own corridor -- and
         runs `lane_len` metres ahead of the target, so the own ship bears
         right of it early and gently: the Rule 14 port-to-port pass. It is a
-        half-plane constraint, not a pocket, so it cannot squeeze the own
-        ship between itself and the keep-clear ring (the failure mode that
-        used to end in a panicked reverse/spin), and once the pass is done
-        there is nothing left to re-cross.
+        sampled moving divider. It guides the maneuver through finite soft
+        obstacle penalties; it is not an exact half-plane constraint.
         """
         if tgt.speed > 0.2:
             hx, hy = tgt.v[0, 0] / tgt.speed, tgt.v[1, 0] / tgt.speed

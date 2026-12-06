@@ -54,6 +54,8 @@ class InitialPath:
         self.min_radius = kwargs.get("min_radius", self.default_turn_radius())
         self.interval = kwargs.get("interval", self.dt * self.ref_speed)
         self.arrive_threshold = kwargs.get("arrive_threshold", 0.1)
+        self.arrive_speed_threshold = kwargs.get("arrive_speed_threshold", 0.15)
+        self.arrive_yaw_rate_threshold = kwargs.get("arrive_yaw_rate_threshold", 0.1)
         self.close_threshold = kwargs.get("close_threshold", 0.1)
         self.ind_range = kwargs.get("ind_range", 10)
         self.arrive_index_threshold = kwargs.get("arrive_index_threshold", 1)
@@ -91,7 +93,12 @@ class InitialPath:
             )
             state_pre_list.append(pre_state)
 
-            if ref_speed_forward >= self.interval:
+            if len(self.cur_curve) == 1 or self.interval <= 1e-12:
+                # A coincident start/goal still needs a finite reference while
+                # a moving USV brakes to its terminal speed/rate thresholds.
+                ref_state = self.cur_curve[-1][0:3].copy()
+                gear_list[t] = 0
+            elif ref_speed_forward >= self.interval:
                 inc_index = int((ref_speed_forward) / self.interval)
                 ref_index = ref_index + inc_index
 
@@ -99,15 +106,18 @@ class InitialPath:
                     ref_index = len(self.cur_curve) - 1
                     gear_list[t] = 0
 
-                ref_state = self.cur_curve[ref_index][0:3]
+                ref_state = self.cur_curve[ref_index][0:3].copy()
 
             else:
                 ref_state, ref_index = self.find_interaction_point(
                     ref_state, ref_index, ref_speed_forward
                 )
 
-                if ref_index > len(self.cur_curve) - 1:
-                    gear_list[t] = 0
+            # The interpolation helper clamps at the last index, so it never
+            # returns an index beyond the path. Stop the speed reference when
+            # the position reference reaches that endpoint in either branch.
+            if np.linalg.norm(ref_state[:2] - self.cur_curve[-1][:2]) <= 1e-9:
+                gear_list[t] = 0
 
             diff = ref_state[2, 0] - pre_state[2, 0]
             ref_state[2, 0] = pre_state[2, 0] + WrapToPi(diff)
@@ -158,8 +168,8 @@ class InitialPath:
         
         dist_sum = 0.0
         for point1, point2 in zip(path, path[1:]):
-            x1, y1 = point1[0:2]
-            x2, y2 = point2[0:2]
+            x1, y1 = np.asarray(point1).reshape(-1)[:2]
+            x2, y2 = np.asarray(point2).reshape(-1)[:2]
             dist_sum += math.hypot(x2 - x1, y2 - y1)
 
         return dist_sum / (n - 1)
@@ -190,8 +200,8 @@ class InitialPath:
         while True:
 
             if ref_index > len(self.cur_curve) - 2:
-                end_point = self.cur_curve[-1]
-                end_point[2] = WrapToPi(end_point[2])
+                end_point = self.cur_curve[-1].copy()
+                end_point[2, 0] = WrapToPi(end_point[2, 0])
 
                 return end_point[0:3], ref_index
 
@@ -272,6 +282,15 @@ class InitialPath:
                     # self.split_path_with_gear()
                     return False
                 else:
+                    # A dynamic boat still needs terminal steering and braking
+                    # after crossing the positional boundary. Stopping MPC here
+                    # while it is moving leaves sway/yaw uncontrolled.
+                    if self.robot.kinematics == 'usv' and state.shape[0] >= 6:
+                        stopped = (
+                            math.hypot(state[3, 0], state[4, 0]) < self.arrive_speed_threshold
+                            and abs(state[5, 0]) < self.arrive_yaw_rate_threshold)
+                        if not stopped:
+                            return False
                     if not self.arrive_flag:
                         print("Info: arrive at the end of the path")
                         self.arrive_flag = True
@@ -320,17 +339,12 @@ class InitialPath:
 
         assert len(self.waypoints) > 0, "Error: waypoints are not set"
 
-        if isinstance(self.waypoints, list):
-            self.waypoints = [state] + self.waypoints
-        elif isinstance(self.waypoints, np.ndarray):
-            self.waypoints = np.vstack([state, self.waypoints])
+        waypoints = [state] + self.waypoints
 
         if self.loop:
-            self.waypoints = self.waypoints + [self.waypoints[0]]
+            waypoints = waypoints + [waypoints[0]]
 
-        self.initial_path = self.cg.generate_curve(
-            self.curve_style, self.waypoints, self.interval, self.min_radius, True
-        )
+        self.initial_path = self._generate_curve(waypoints)
 
         if self.curve_style == 'line':
             # Ensure consistent angles for line curve
@@ -357,9 +371,7 @@ class InitialPath:
         else:
             waypoints = [start, goal]
 
-        self.initial_path = self.cg.generate_curve(
-            self.curve_style, waypoints, self.interval, self.min_radius, True
-        )
+        self.initial_path = self._generate_curve(waypoints)
         
         if self.curve_style == 'line':
             # Ensure consistent angles for line curve
@@ -369,12 +381,10 @@ class InitialPath:
         # self.path_index = 0
         self.curve_index = 0
         self.point_index = 0
-        self.waypoints = waypoints
+        self.waypoints = self.trans_to_np_list(waypoints)
 
     def set_ipath_with_waypoints(self, waypoints):
-        self.initial_path = self.cg.generate_curve(
-            self.curve_style, waypoints, self.interval, self.min_radius, True
-        )
+        self.initial_path = self._generate_curve(waypoints)
         
         if self.curve_style == 'line':
             # Ensure consistent angles for line curve
@@ -384,7 +394,25 @@ class InitialPath:
         # self.path_index = 0
         self.curve_index = 0
         self.point_index = 0
-        self.waypoints = waypoints
+        self.waypoints = self.trans_to_np_list(waypoints)
+
+    def _generate_curve(self, waypoints):
+        # gctl's straight-line generator divides by segment length. Deduplicate
+        # consecutive positions locally; curved paths may need equal positions
+        # with different headings, so leave their geometry unchanged.
+        points = self.trans_to_np_list(waypoints)
+        if self.curve_style == 'line':
+            distinct = []
+            for point in points:
+                if distinct and np.linalg.norm(point[:2] - distinct[-1][:2]) <= 1e-12:
+                    distinct[-1] = point
+                else:
+                    distinct.append(point)
+            points = distinct
+        if not points:
+            raise ValueError('At least one waypoint is required')
+        return self.cg.generate_curve(
+            self.curve_style, points, self.interval, self.min_radius, True)
 
     def motion_predict_model(self, robot_state, vel, wheel_base, sample_time):
 
@@ -501,4 +529,4 @@ class InitialPath:
         if point_list is None:
             return []
 
-        return [np.c_[p] if isinstance(p, list) else p for p in point_list]
+        return [np.asarray(point, dtype=float).reshape(-1, 1).copy() for point in point_list]

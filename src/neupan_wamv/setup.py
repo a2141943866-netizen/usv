@@ -14,7 +14,8 @@ setup(
             ['resource/' + package_name]),
         ('share/' + package_name, ['package.xml']),
         (os.path.join('share', package_name, 'launch'), glob('launch/*.launch.py')),
-        (os.path.join('share', package_name, 'config'), glob('config/*.yaml')),
+        (os.path.join('share', package_name, 'config'),
+            glob('config/*.yaml') + glob('config/*.xml')),
         (os.path.join('share', package_name, 'rviz'), glob('rviz/*.rviz')),
         (os.path.join('share', package_name, 'models'), glob('models/*.pt')),
     ],
@@ -29,6 +30,7 @@ setup(
         'console_scripts': [
             'neupan_node = neupan_wamv.neupan_node:main',
             'vision_detector = neupan_wamv.vision_detector_node:main',
+            'thrust_guard = neupan_wamv.thrust_guard:main',
         ],
     },
 )

@@ -70,12 +70,17 @@ class robot:
 
         if kinematics == 'usv':
             # Fossen 3-DOF hydrodynamic parameters.
-            # Defaults are identified from the WAM-V Gazebo SDF
-            # (inertial + gz-sim-hydrodynamics-system + thruster joints).
+            # inertia_z is about the whole vessel's center of mass. Positions,
+            # body velocities, damping and thruster moments use base_link.
             self.mass = kwargs.get('mass', 130.0)
             self.inertia_z = kwargs.get('inertia_z', 400.0)
+            self.center_of_mass_x = kwargs.get('center_of_mass_x', 0.0)
+            self.center_of_mass_y = kwargs.get('center_of_mass_y', 0.0)
             # added mass coefficients: X_du, Y_dv, N_dr (negative, SDF convention)
             self.added_mass = kwargs.get('added_mass', [-4.876161, -126.324739, -33.46])
+            self.added_mass_coriolis = kwargs.get('added_mass_coriolis', 'fossen')
+            if self.added_mass_coriolis not in ('fossen', 'gazebo_legacy'):
+                raise ValueError('added_mass_coriolis must be fossen or gazebo_legacy')
             # quadratic damping: X_u|u|, Y_v|v|, N_r|r| (negative, SDF convention)
             self.quad_damping = kwargs.get('quad_damping', [-6.2282, -601.27, -632.698957])
             # linear damping: X_u, Y_v, N_r (negative, SDF convention)
@@ -83,10 +88,29 @@ class robot:
             # lateral distance from centerline to each thruster
             self.thruster_arm = kwargs.get('thruster_arm', 1.027135)
 
-            # rigid body + added mass (diagonal)
+            # Translate rigid-body inertia to base_link, then add the diagonal
+            # hydrodynamic added mass. This is a planar approximation to Gazebo.
             self.m11 = self.mass - self.added_mass[0]
             self.m22 = self.mass - self.added_mass[1]
-            self.m33 = self.inertia_z - self.added_mass[2]
+            self.m13 = -self.mass * self.center_of_mass_y
+            self.m23 = self.mass * self.center_of_mass_x
+            self.m33 = (self.inertia_z + self.mass *
+                        (self.center_of_mass_x**2 + self.center_of_mass_y**2)
+                        - self.added_mass[2])
+            self.mass_matrix = np.array([[self.m11, 0., self.m13],
+                                         [0., self.m22, self.m23],
+                                         [self.m13, self.m23, self.m33]])
+            if (not np.isfinite(self.mass_matrix).all()
+                    or np.linalg.eigvalsh(self.mass_matrix).min() <= 0):
+                raise ValueError('USV mass matrix must be finite and positive definite')
+            # gz-sim 8.15's plugin-only xDotU/yDotV path applies the opposite
+            # added Coriolis wrench to the standard Fossen model. Match that
+            # backend explicitly; native SDF fluid_added_mass uses Fossen.
+            # Only Coriolis changes: the effective inertia remains MRB + MA.
+            sign = 1. if self.added_mass_coriolis == 'fossen' else -1.
+            self.c11 = self.mass - sign*self.added_mass[0]
+            self.c22 = self.mass - sign*self.added_mass[1]
+            self.previous_control = np.zeros((2, 1))
 
             # control input is the thrust pair (T_left, T_right) in Newton
             max_thrust = kwargs.get('max_thrust', [400.0, 400.0])
@@ -137,7 +161,11 @@ class robot:
         self.para_B_list = [ cp.Parameter((self.state_dim, 2), name='para_B_'+str(t)) for t in range(self.T)]
         self.para_C_list = [ cp.Parameter((self.state_dim, 1), name='para_C_'+str(t)) for t in range(self.T)]
 
-        return [self.para_s, self.para_gamma_a, self.para_gamma_b] + self.para_A_list + self.para_B_list + self.para_C_list
+        parameters = [self.para_s, self.para_gamma_a, self.para_gamma_b]
+        if self.kinematics == 'usv':
+            self.para_previous_control = cp.Parameter((2, 1), name='previous_control')
+            parameters.append(self.para_previous_control)
+        return parameters + self.para_A_list + self.para_B_list + self.para_C_list
 
 
     def coefficient_parameter_define(self, no_obs: bool = False, max_num: int = 10):
@@ -274,11 +302,14 @@ class robot:
 
         constraints = []
 
-        constraints += [ cp.abs(self.indep_u[:, 1:] - self.indep_u[:, :-1] ) <= self.acce_bound ]
+        if self.T > 1:
+            constraints += [ cp.abs(self.indep_u[:, 1:] - self.indep_u[:, :-1] ) <= self.acce_bound ]
         constraints += [ cp.abs(self.indep_u) <= self.speed_bound]
         constraints += [ self.indep_s[:, 0:1] == self.para_s[:, 0:1] ]
 
         if self.kinematics == 'usv':
+            constraints += [cp.abs(self.indep_u[:, :1] - self.para_previous_control)
+                            <= self.acce_bound]
             # bound the surge speed and yaw rate states with max_speed: [u_max, r_max].
             # only future states (t >= 1) are bounded: the initial state is fixed by
             # the measurement equality constraint, and bounding it would make the
@@ -295,6 +326,10 @@ class robot:
     def generate_state_parameter_value(self, nom_s, nom_u, qs_ref_s, pu_ref_us):
 
         state_value_list = [nom_s, qs_ref_s, pu_ref_us]
+        if self.kinematics == 'usv':
+            state_value_list.append(torch.as_tensor(self.previous_control,
+                                                    dtype=nom_s.dtype,
+                                                    device=nom_s.device))
 
         tensor_A_list = []
         tensor_B_list = []
@@ -392,21 +427,28 @@ class robot:
         psi, u, v, r = state[2, 0], state[3, 0], state[4, 0], state[5, 0]
         Tl, Tr = thrust[0, 0], thrust[1, 0]
 
-        m11, m22, m33 = self.m11, self.m22, self.m33
+        c11, c22, m13, m23 = self.c11, self.c22, self.m13, self.m23
         du2, dv2, dr2 = [-c for c in self.quad_damping]   # positive quadratic damping
         du1, dv1, dr1 = [-c for c in self.linear_damping]  # positive linear damping
         arm = self.thruster_arm
 
         c_psi, s_psi = cos(psi), sin(psi)
 
-        f = np.array([
+        # M * nu_dot = tau - C(nu)*nu - D(nu)*nu. The skew-symmetric
+        # Coriolis uses the selected added-mass convention about base_link;
+        # m13/m23 retain the rigid-body COM coupling in both conventions.
+        force = np.array([
+            [Tl + Tr + c22*v*r + m23*r*r - du2*abs(u)*u - du1*u],
+            [-c11*u*r - m13*r*r - dv2*abs(v)*v - dv1*v],
+            [arm*(Tr - Tl) - (c22-c11)*u*v - m23*u*r + m13*v*r
+             - dr2*abs(r)*r - dr1*r],
+        ])
+        acceleration = np.linalg.solve(self.mass_matrix, force)
+        f = np.vstack((np.array([
             [u * c_psi - v * s_psi],
             [u * s_psi + v * c_psi],
             [r],
-            [(Tl + Tr + m22 * v * r - du2 * abs(u) * u - du1 * u) / m11],
-            [(-m11 * u * r - dv2 * abs(v) * v - dv1 * v) / m22],
-            [(arm * (Tr - Tl) - (m22 - m11) * u * v - dr2 * abs(r) * r - dr1 * r) / m33],
-        ])
+        ]), acceleration))
 
         J = np.zeros((6, 6))
         J[0, 2] = -u * s_psi - v * c_psi
@@ -416,21 +458,17 @@ class robot:
         J[1, 3] = s_psi
         J[1, 4] = c_psi
         J[2, 5] = 1.0
-        J[3, 3] = (-2 * du2 * abs(u) - du1) / m11
-        J[3, 4] = m22 * r / m11
-        J[3, 5] = m22 * v / m11
-        J[4, 3] = -m11 * r / m22
-        J[4, 4] = (-2 * dv2 * abs(v) - dv1) / m22
-        J[4, 5] = -m11 * u / m22
-        J[5, 3] = -(m22 - m11) * v / m33
-        J[5, 4] = -(m22 - m11) * u / m33
-        J[5, 5] = (-2 * dr2 * abs(r) - dr1) / m33
+        force_jacobian = np.array([
+            [-2*du2*abs(u)-du1, c22*r, c22*v+2*m23*r],
+            [-c11*r, -2*dv2*abs(v)-dv1, -c11*u-2*m13*r],
+            [-(c22-c11)*v-m23*r, -(c22-c11)*u+m13*r,
+             -m23*u+m13*v-2*dr2*abs(r)-dr1],
+        ])
+        J[3:, 3:] = np.linalg.solve(self.mass_matrix, force_jacobian)
 
         Ju = np.zeros((6, 2))
-        Ju[3, 0] = 1.0 / m11
-        Ju[3, 1] = 1.0 / m11
-        Ju[5, 0] = -arm / m33
-        Ju[5, 1] = arm / m33
+        Ju[3:] = np.linalg.solve(self.mass_matrix,
+                                np.array([[1., 1.], [0., 0.], [-arm, arm]]))
 
         return f, J, Ju
 

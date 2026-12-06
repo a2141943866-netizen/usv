@@ -1,8 +1,8 @@
 from launch import LaunchDescription
 from launch_ros.actions import Node
-from launch.actions import SetEnvironmentVariable, IncludeLaunchDescription
+from launch.actions import SetEnvironmentVariable, IncludeLaunchDescription, DeclareLaunchArgument
 from launch.launch_description_sources import PythonLaunchDescriptionSource
-from launch.substitutions import PathJoinSubstitution
+from launch.substitutions import PathJoinSubstitution, LaunchConfiguration, PythonExpression
 from launch_ros.substitutions import FindPackageShare
 
 
@@ -12,6 +12,10 @@ def generate_launch_description():
     gz_launch_path = PathJoinSubstitution([pkg_ros_gz_sim, 'launch', 'gz_sim.launch.py'])
 
     return LaunchDescription([
+        DeclareLaunchArgument('headless', default_value='false'),
+        DeclareLaunchArgument(
+            'headless_rendering', default_value='false',
+            description='Use OGRE2 EGL without an X server; implies headless'),
         SetEnvironmentVariable(
             'GZ_SIM_RESOURCE_PATH',
             PathJoinSubstitution([pkg_wamv_gz, 'models'])
@@ -23,7 +27,11 @@ def generate_launch_description():
         IncludeLaunchDescription(
             PythonLaunchDescriptionSource(gz_launch_path),
             launch_arguments={
-                'gz_args': [PathJoinSubstitution([pkg_wamv_gz, 'worlds/wamv_world.sdf'])],
+                'gz_args': [PythonExpression([
+                    "'-s --headless-rendering ' if '", LaunchConfiguration('headless_rendering'),
+                    "'.lower() == 'true' else ('-s ' if '", LaunchConfiguration('headless'),
+                    "'.lower() == 'true' else '')"]),
+                            '-r -v 4 ', PathJoinSubstitution([pkg_wamv_gz, 'worlds/wamv_world.sdf'])],
                 'on_exit_shutdown': 'True'
             }.items(),
         ),
@@ -56,7 +64,7 @@ def generate_launch_description():
                  '/wamv/thrusters/right/thrust'),
                 ('/model/wamv/odometry', '/wamv/ground_truth/odometry'),
                 ('/model/target_vessel_1/odometry', '/target_vessel_1/odometry'),
-                ('/model/wamv/model/wamv/model/pose',
+                ('/model/wamv/pose',
                  '/wamv/ground_truth/pose'),
                 ('/world/wamv_world/model/wamv/link/wamv/base_link/sensor/front_camera_sensor/image',
                  '/wamv/sensors/camera/front/image'),

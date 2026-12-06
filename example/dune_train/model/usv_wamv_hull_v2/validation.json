@@ -1,0 +1,93 @@
+{
+  "new": {
+    "full_range": {
+      "count": 50000,
+      "outside_count": 49919,
+      "outside_rmse_m": 0.014933410742594832,
+      "outside_p99_abs_error_m": 0.05492645461470425,
+      "outside_max_overestimate_m": 0.12106543252743762,
+      "outside_max_underestimate_m": 0.16267499211179903,
+      "inside_max_predicted_distance_m": 0.0,
+      "max_dual_norm": 1.0682386597146327,
+      "finite": true
+    },
+    "near_hull": {
+      "count": 20000,
+      "outside_count": 15703,
+      "outside_rmse_m": 0.04358567774069968,
+      "outside_p99_abs_error_m": 0.1325311242879231,
+      "outside_max_overestimate_m": 0.08993161688965956,
+      "outside_max_underestimate_m": 0.389033392024948,
+      "inside_max_predicted_distance_m": 0.0,
+      "max_dual_norm": 1.127984468093404,
+      "finite": true
+    },
+    "boundary": {
+      "count": 10100,
+      "outside_count": 7070,
+      "outside_rmse_m": 0.05777540472974114,
+      "outside_p99_abs_error_m": 0.18521085506085083,
+      "outside_max_overestimate_m": 0.07026897779358865,
+      "outside_max_underestimate_m": 0.3986009494823127,
+      "inside_max_predicted_distance_m": 2.7667039165944913e-17,
+      "max_dual_norm": 1.1025324203830211,
+      "finite": true
+    },
+    "oracle_socp_max_error_m": 3.658065139688915e-08
+  },
+  "old": {
+    "full_range": {
+      "count": 50000,
+      "outside_count": 49943,
+      "outside_rmse_m": 0.025455250847544894,
+      "outside_p99_abs_error_m": 0.09835918674278404,
+      "outside_max_overestimate_m": 0.055250183712514556,
+      "outside_max_underestimate_m": 0.25695958647441464,
+      "inside_max_predicted_distance_m": 0.0,
+      "max_dual_norm": 1.1363530984886985,
+      "finite": true
+    },
+    "near_hull": {
+      "count": 20000,
+      "outside_count": 16614,
+      "outside_rmse_m": 0.08953535658248629,
+      "outside_p99_abs_error_m": 0.2546563983905138,
+      "outside_max_overestimate_m": 0.10835602311073433,
+      "outside_max_underestimate_m": 0.2811236209345681,
+      "inside_max_predicted_distance_m": 0.0,
+      "max_dual_norm": 1.1948964264299646,
+      "finite": true
+    },
+    "boundary": {
+      "count": 12120,
+      "outside_count": 8484,
+      "outside_rmse_m": 0.08039609921368251,
+      "outside_p99_abs_error_m": 0.24413567449680396,
+      "outside_max_overestimate_m": 0.08790219453949644,
+      "outside_max_underestimate_m": 0.2783020041145463,
+      "inside_max_predicted_distance_m": 6.997521818747027e-17,
+      "max_dual_norm": 1.2036562685918555,
+      "finite": true
+    },
+    "oracle_socp_max_error_m": 2.650811836701905e-07
+  },
+  "checkpoint_sha256": "cd4c02d519e43436e779aa5cb645ae5d3f68fa961fc6f297b50c3603e6baeb9b",
+  "geometry_matches_source_and_training": true,
+  "criteria": {
+    "full_range_finite": true,
+    "full_range_rmse_not_regressed": true,
+    "full_range_p99_not_regressed": true,
+    "full_range_inside_no_positive_clearance": true,
+    "near_hull_finite": true,
+    "near_hull_rmse_not_regressed": true,
+    "near_hull_p99_not_regressed": true,
+    "near_hull_inside_no_positive_clearance": true,
+    "boundary_finite": true,
+    "boundary_rmse_not_regressed": true,
+    "boundary_p99_not_regressed": true,
+    "boundary_inside_no_positive_clearance": true,
+    "near_hull_overestimate_not_regressed": true,
+    "oracle_matches_socp": true
+  },
+  "accepted": true
+}

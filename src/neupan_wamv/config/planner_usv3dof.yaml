@@ -4,7 +4,7 @@
 # mpc
 receding: 20        # 2.0s 预测视野：过短会在正前方障碍处陷入停滞（局部极小）
 step_time: 0.1
-ref_speed: 1.8          # 巡航参考纵向速度：按 4.2m/130kg 实船量级的常用巡航 (m/s)
+ref_speed: 1.8          # 巡航参考纵向速度 (m/s)
 device: 'cpu'
 time_print: False
 # negative => never hard-stop on proximity. A hard stop is fatal in dynamic
@@ -15,28 +15,33 @@ collision_threshold: -1.0
 # robot (usv 3-DOF dynamic model, parameters identified from wamv.sdf)
 robot:
   kinematics: 'usv'
-  # 船体凸包顶点：wamv.sdf 碰撞体的精确凸包（gen_wamv_hull_yaml.py 生成，
-  # 保覆盖简化到 12 顶点），必须与 DUNE 训练时 (usv_wamv_model) 保持一致
+  # 船体保守凸包：sdformat解析完整3D姿态后投影（gen_wamv_hull_yaml.py生成），
+  # 与 DUNE 训练时 (usv_wamv_hull_v2) 的顶点和边顺序完全一致
   vertices: [
-    [-0.9250, -0.5000],
-    [-0.7888, -1.0364],
-    [-0.4514, -1.2307],
-    [1.8544, -1.1999],
-    [2.3614, -1.1435],
-    [2.4200, -1.0720],
-    [2.4200, 1.0860],
-    [2.3482, 1.1449],
-    [1.8544, 1.1999],
-    [-0.4514, 1.2307],
-    [-0.7888, 1.0364],
-    [-0.9250, 0.5000]
+    [-2.773776002984, -1.102135001102],
+    [-2.400000002610, -1.207000001207],
+    [1.600000001390, -1.207000001207],
+    [2.100000001890, -1.180000001180],
+    [2.525000002315, -1.135000001135],
+    [2.525000002315, 1.135000001135],
+    [2.100000001890, 1.180000001180],
+    [1.600000001390, 1.207000001207],
+    [-2.400000002610, 1.207000001207],
+    [-2.773776002984, 1.102135001102]
   ]
   # 状态界: [最大纵向速度 m/s, 最大艏摇角速度 rad/s]
   max_speed: [2.5, 0.8]   # 速度上限略高于巡航，符合实船量级
   # ---- 水动力参数 (来自 gz-sim Hydrodynamics / inertial 插件) ----
-  mass: 130.0
-  inertia_z: 400.0
+  # 全部8个link聚合；inertia_z关于整船质心，质心坐标相对base_link。
+  # sdformat14: gz sdf --inertial-stats src/wamv_gz/models/wamv/wamv.sdf
+  mass: 162.2
+  inertia_z: 541.7327366435514
+  center_of_mass_x: -0.7008952651048088
+  center_of_mass_y: -0.00012330456226879722
   added_mass: [-4.876161, -126.324739, -33.46]     # X_du, Y_dv, N_dr
+  # Match gz-sim 8.15 Hydrodynamics xDotU/yDotV plugin forces (no fluid_added_mass).
+  # Use fossen for the standard equations / native SDF fluid_added_mass instead.
+  added_mass_coriolis: 'gazebo_legacy'
   quad_damping: [-6.2282, -601.27, -632.698957]    # X_u|u|, Y_v|v|, N_r|r|
   linear_damping: [0.0, 0.0, 0.0]
   thruster_arm: 1.027135                            # 推进器到中线距离 (m)
@@ -53,6 +58,8 @@ ipath:
   min_radius: 0.0
   loop: False
   arrive_threshold: 1.5
+  arrive_speed_threshold: 0.15       # m/s, planar speed before terminal MPC stops
+  arrive_yaw_rate_threshold: 0.1     # rad/s, retain steering while still turning
   close_threshold: 0.1
   ind_range: 10
   arrive_index_threshold: 1
@@ -63,7 +70,7 @@ pan:
   dune_max_num: 100
   nrmp_max_num: 10
   iter_threshold: 0.1
-  dune_checkpoint: '/home/lee/gazebo_pro/example/dune_train/model/usv_wamv_model/model_5000.pth'
+  dune_checkpoint: '/home/lee/gazebo_pro/example/dune_train/model/usv_wamv_hull_v2/model_5000.pth'
 
 # adjust parameters
 adjust:
@@ -71,6 +78,8 @@ adjust:
   p_u: 1.0
   eta: 10.0
   d_max: 2.0        # 期望净空：从 1m 增大到 2m，对动态会遇更早更宽地偏离
-  d_min: 0.1
+  # Engineering margin, verified by independent geometry in acceptance traces;
+  # the finite obstacle penalty does not make this a hard clearance guarantee.
+  d_min: 0.35
   ro_obs: 400
   solver: 'ECOS'
