@@ -150,6 +150,9 @@ class GazeboStack:
         env['OMP_NUM_THREADS'] = '2'
         env['LP_NUM_THREADS'] = '2'
         env['GZ_SIM_RESOURCE_PATH'] = str(ROOT / 'src/wamv_gz/models')
+        nvidia_egl = Path('/usr/share/glvnd/egl_vendor.d/10_nvidia.json')
+        if nvidia_egl.exists():
+            env['__EGL_VENDOR_LIBRARY_FILENAMES'] = str(nvidia_egl)
         env['PYTHONPATH'] = f"{ROOT}:{ROOT / 'src/neupan_wamv'}:{env.get('PYTHONPATH', '')}"
         return env
 

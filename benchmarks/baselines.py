@@ -149,9 +149,20 @@ class ProposedController:
             radii = radii[idx] if radii is not None else None
             groups = groups[idx] if groups is not None else None
 
-        action, info = self.planner(
-            state.copy(), pts, vels, point_groups=groups, point_radii=radii
-        )
+        try:
+            action, info = self.planner(
+                state.copy(), pts, vels, point_groups=groups, point_radii=radii
+            )
+        except Exception as exc:
+            # Mirror neupan_node.py L767-770 fail-safe: reset warm-start and hold safe damped thrust
+            print(f"[WARN {self.name}] planner failed ({exc}); state={state.ravel().round(3).tolist()} prev={self.prev_thrust.round(1).tolist()}")
+            self.planner.reset()
+            info = {'arrive': False, 'stop': False, 'solver_error': str(exc)}
+            thrust = _clamp_and_slew([0.0, 0.0], self.prev_thrust)
+            self.prev_thrust = thrust.copy()
+            info['t_total_ms'] = (time.perf_counter() - t0) * 1000.0
+            return float(thrust[0]), float(thrust[1]), info
+
         t_total_ms = (time.perf_counter() - t0) * 1000.0
         if info.get('arrive', False):
             u = float(state[3, 0])
@@ -593,9 +604,15 @@ class KinematicMPCController:
         t0 = time.perf_counter()
         s = np.asarray(state, dtype=float).reshape(-1)
         pose_3x1 = s[:3].reshape(3, 1)
-        action, info = self.planner(
-            pose_3x1, obs_points, obs_vels, point_groups=obs_groups, point_radii=obs_radii
-        )
+        try:
+            action, info = self.planner(
+                pose_3x1, obs_points, obs_vels, point_groups=obs_groups, point_radii=obs_radii
+            )
+        except Exception as exc:
+            self.planner.reset()
+            thrust = _clamp_and_slew([0.0, 0.0], self.prev_thrust)
+            self.prev_thrust = thrust.copy()
+            return float(thrust[0]), float(thrust[1]), {'arrive': False, 'stop': False, 'solver_error': str(exc), 't_total_ms': (time.perf_counter() - t0) * 1000.0}
         u_meas, r_meas = float(s[3]), float(s[5])
         if info.get('arrive', False):
             brake = float(np.clip(-100.0 * u_meas, -250.0, 250.0)) if abs(u_meas) > 0.1 else 0.0
@@ -746,7 +763,13 @@ class HybridAStarMPCController:
                     self.tracker.reset()
         self.step_count += 1
 
-        action, info = self.tracker(state.copy(), None)
+        try:
+            action, info = self.tracker(state.copy(), None)
+        except Exception as exc:
+            self.tracker.reset()
+            thrust = _clamp_and_slew([0.0, 0.0], self.prev_thrust)
+            self.prev_thrust = thrust.copy()
+            return float(thrust[0]), float(thrust[1]), {'arrive': False, 'stop': False, 'solver_error': str(exc), 't_total_ms': (time.perf_counter() - t0) * 1000.0}
         if info.get('arrive', False):
             u = float(s[3])
             brake = float(np.clip(-100.0 * u, -250.0, 250.0)) if abs(u) > 0.1 else 0.0
