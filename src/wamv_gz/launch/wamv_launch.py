@@ -16,6 +16,9 @@ def generate_launch_description():
         DeclareLaunchArgument(
             'headless_rendering', default_value='false',
             description='Use OGRE2 EGL without an X server; implies headless'),
+        DeclareLaunchArgument(
+            'world_file', default_value='wamv_world.sdf',
+            description='SDF world filename under wamv_gz/worlds'),
         SetEnvironmentVariable(
             'GZ_SIM_RESOURCE_PATH',
             PathJoinSubstitution([pkg_wamv_gz, 'models'])
@@ -31,7 +34,7 @@ def generate_launch_description():
                     "'-s --headless-rendering ' if '", LaunchConfiguration('headless_rendering'),
                     "'.lower() == 'true' else ('-s ' if '", LaunchConfiguration('headless'),
                     "'.lower() == 'true' else '')"]),
-                            '-r -v 4 ', PathJoinSubstitution([pkg_wamv_gz, 'worlds/wamv_world.sdf'])],
+                            '-r -v 4 ', PathJoinSubstitution([pkg_wamv_gz, 'worlds', LaunchConfiguration('world_file')])],
                 'on_exit_shutdown': 'True'
             }.items(),
         ),
@@ -42,6 +45,9 @@ def generate_launch_description():
                        '/world/wamv_world/model/wamv/link/wamv/gps_wamv_link/sensor/navsat/navsat@sensor_msgs/msg/NavSatFix@gz.msgs.NavSat',
                        '/model/wamv/odometry@nav_msgs/msg/Odometry@gz.msgs.Odometry',
                        '/model/target_vessel_1/odometry@nav_msgs/msg/Odometry@gz.msgs.Odometry',
+                       '/model/target_vessel_2/odometry@nav_msgs/msg/Odometry@gz.msgs.Odometry',
+                       '/model/target_vessel_3/odometry@nav_msgs/msg/Odometry@gz.msgs.Odometry',
+                       '/ocean_current@geometry_msgs/msg/Vector3]gz.msgs.Vector3d',
                        '/model/wamv/joint/left_engine_propeller_joint/cmd_thrust@std_msgs/msg/Float64@gz.msgs.Double',
                        '/model/wamv/joint/right_engine_propeller_joint/cmd_thrust@std_msgs/msg/Float64@gz.msgs.Double',
                        '/model/wamv/pose@tf2_msgs/msg/TFMessage@gz.msgs.Pose_V',
@@ -64,6 +70,8 @@ def generate_launch_description():
                  '/wamv/thrusters/right/thrust'),
                 ('/model/wamv/odometry', '/wamv/ground_truth/odometry'),
                 ('/model/target_vessel_1/odometry', '/target_vessel_1/odometry'),
+                ('/model/target_vessel_2/odometry', '/target_vessel_2/odometry'),
+                ('/model/target_vessel_3/odometry', '/target_vessel_3/odometry'),
                 ('/model/wamv/pose',
                  '/wamv/ground_truth/pose'),
                 ('/world/wamv_world/model/wamv/link/wamv/base_link/sensor/front_camera_sensor/image',

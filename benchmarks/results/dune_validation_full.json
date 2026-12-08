@@ -1,0 +1,90 @@
+{
+  "new_10v_sdf": {
+    "full_range": {
+      "count": 50000,
+      "outside_count": 49919,
+      "outside_rmse_m": 0.014933410742594832,
+      "outside_mae_m": 0.009660879733903257,
+      "outside_p95_abs_error_m": 0.03273997208299377,
+      "outside_p99_abs_error_m": 0.05492645461470425,
+      "outside_max_overestimate_m": 0.12106543252743762,
+      "outside_max_underestimate_m": 0.16267499211179903,
+      "max_dual_norm": 1.0682386597146327,
+      "circumscribed_radius_m": 2.984716883622968,
+      "hull_length_m": 5.2987760052990005,
+      "hull_width_m": 2.414000002414
+    },
+    "near_hull": {
+      "count": 20000,
+      "outside_count": 15703,
+      "outside_rmse_m": 0.04358567773413784,
+      "outside_mae_m": 0.032051792945967106,
+      "outside_p95_abs_error_m": 0.09041756354938447,
+      "outside_p99_abs_error_m": 0.1325311242879231,
+      "outside_max_overestimate_m": 0.08993161688965956,
+      "outside_max_underestimate_m": 0.389033392024948,
+      "max_dual_norm": 1.127984468093404,
+      "circumscribed_radius_m": 2.984716883622968,
+      "hull_length_m": 5.2987760052990005,
+      "hull_width_m": 2.414000002414
+    },
+    "boundary": {
+      "count": 10100,
+      "outside_count": 7070,
+      "outside_rmse_m": 0.057775404737170785,
+      "outside_mae_m": 0.041627444291709705,
+      "outside_p95_abs_error_m": 0.11290779106541961,
+      "outside_p99_abs_error_m": 0.18521085506085083,
+      "outside_max_overestimate_m": 0.07026897779358865,
+      "outside_max_underestimate_m": 0.3986009494823127,
+      "max_dual_norm": 1.1025324203830211,
+      "circumscribed_radius_m": 2.984716883622968,
+      "hull_length_m": 5.2987760052990005,
+      "hull_width_m": 2.414000002414
+    }
+  },
+  "old_12v_approx": {
+    "full_range": {
+      "count": 50000,
+      "outside_count": 49943,
+      "outside_rmse_m": 0.025455250847544894,
+      "outside_mae_m": 0.013687833245223735,
+      "outside_p95_abs_error_m": 0.06340335402763546,
+      "outside_p99_abs_error_m": 0.09835918674278404,
+      "outside_max_overestimate_m": 0.055250183712514556,
+      "outside_max_underestimate_m": 0.25695958647441464,
+      "max_dual_norm": 1.1363530984886985,
+      "circumscribed_radius_m": 2.6525074929206136,
+      "hull_length_m": 3.3449999999999998,
+      "hull_width_m": 2.4614
+    },
+    "near_hull": {
+      "count": 20000,
+      "outside_count": 16614,
+      "outside_rmse_m": 0.08953535657798274,
+      "outside_mae_m": 0.05922450604500198,
+      "outside_p95_abs_error_m": 0.2294000255352986,
+      "outside_p99_abs_error_m": 0.2546563983905138,
+      "outside_max_overestimate_m": 0.10835602311073433,
+      "outside_max_underestimate_m": 0.2811236209345681,
+      "max_dual_norm": 1.1948964264299646,
+      "circumscribed_radius_m": 2.6525074929206136,
+      "hull_length_m": 3.3449999999999998,
+      "hull_width_m": 2.4614
+    },
+    "boundary": {
+      "count": 12120,
+      "outside_count": 8484,
+      "outside_rmse_m": 0.08039609921368251,
+      "outside_mae_m": 0.06331086015062744,
+      "outside_p95_abs_error_m": 0.15730327968870575,
+      "outside_p99_abs_error_m": 0.24413567449680396,
+      "outside_max_overestimate_m": 0.08790219453949644,
+      "outside_max_underestimate_m": 0.2783020041145463,
+      "max_dual_norm": 1.2036562685918555,
+      "circumscribed_radius_m": 2.6525074929206136,
+      "hull_length_m": 3.3449999999999998,
+      "hull_width_m": 2.4614
+    }
+  }
+}

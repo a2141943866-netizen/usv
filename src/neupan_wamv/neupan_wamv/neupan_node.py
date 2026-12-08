@@ -35,6 +35,7 @@ from neupan import neupan
 from neupan_wamv.pose_history import PoseHistory, stamp_to_ns
 from neupan_wamv.lifecycle import run_stoppable_node
 from neupan_wamv.obstacle_memory import StaticObstacleMemory
+from neupan_wamv.lidar_filter import filter_3d_pointcloud_world
 
 
 def yaw_from_quaternion(q):
@@ -72,6 +73,12 @@ class NeupanWamvNode(Node):
         self.declare_parameter('scan_angle_max', 3.14)
         self.declare_parameter('scan_downsample', 6)
         self.declare_parameter('scan_range_max', 100.0)  # additional range clipping
+        # 3D LiDAR world-height clearance bandpass filter (bridge mode)
+        self.declare_parameter('use_3d_lidar', False)
+        self.declare_parameter('points_topic', '/wamv/sensors/front_lidar/points')
+        self.declare_parameter('lidar_clearance_z_min', 0.15)
+        self.declare_parameter('lidar_clearance_z_max', 2.50)
+        self.declare_parameter('lidar_grid_cell', 0.25)
         self.declare_parameter('require_goal', True)     # wait for /goal_pose before moving
         # active braking on arrival: T = -gain * u (N per thruster), |T| <= brake_max,
         # disabled below u_min to avoid dithering against wave drift
@@ -164,6 +171,12 @@ class NeupanWamvNode(Node):
         self.require_scan = self.get_parameter('require_scan').value
         self.pose_max_gap_ns = int(self.get_parameter('pose_max_gap').value * 1e9)
         self.scan_height = float(self.get_parameter('scan_height').value)
+        self.use_3d_lidar = bool(self.get_parameter('use_3d_lidar').value)
+        self.lidar_clearance_z_min = float(self.get_parameter('lidar_clearance_z_min').value)
+        self.lidar_clearance_z_max = float(self.get_parameter('lidar_clearance_z_max').value)
+        self.lidar_grid_cell = float(self.get_parameter('lidar_grid_cell').value)
+        self.pending_pointclouds = deque(maxlen=10)
+        self._last_lidar_filter_stats = None
         if min(self.odom_timeout, self.odom_wall_timeout, self.scan_timeout) <= 0:
             raise ValueError('sensor timeouts must be positive')
 
@@ -287,6 +300,10 @@ class NeupanWamvNode(Node):
             Odometry, self.get_parameter('odom_topic').value, self.odom_callback, 10)
         self.create_subscription(
             LaserScan, self.get_parameter('scan_topic').value, self.scan_callback, sensor_qos)
+        if self.use_3d_lidar:
+            self.create_subscription(
+                PointCloud2, self.get_parameter('points_topic').value,
+                self.points_callback, sensor_qos)
         self.create_subscription(
             PoseStamped, self.get_parameter('goal_topic').value, self.goal_callback, 10)
         if self.enable_vision_fusion:
@@ -421,6 +438,8 @@ class NeupanWamvNode(Node):
         self.pose_history.clear()
         self.scan_msg = None
         self.pending_scans.clear()
+        if hasattr(self, 'pending_pointclouds'):
+            self.pending_pointclouds.clear()
         self._scan_stamp_ns = None
         self._scan_world = None
         self._sensor_stopped = True
@@ -432,6 +451,9 @@ class NeupanWamvNode(Node):
     def scan_callback(self, msg: LaserScan):
         self.scan_msg = msg
         self.pending_scans.append(msg)
+
+    def points_callback(self, msg: PointCloud2):
+        self.pending_pointclouds.append(msg)
 
     def vision_callback(self, msg: PointCloud2):
         if msg.header.frame_id != self.base_frame:
@@ -597,22 +619,38 @@ class NeupanWamvNode(Node):
             return
 
         points = None
-        candidates = list(getattr(self, 'pending_scans', []))
-        if not candidates and self.scan_msg is not None:
-            candidates = [self.scan_msg]
-        waiting_scans = deque(maxlen=10)
-        for scan_msg in candidates:
-            scan_stamp = stamp_to_ns(scan_msg.header.stamp)
-            scan_age = now_sec - scan_stamp * 1e-9
-            if 0 <= scan_age <= self.scan_timeout:
-                pose = self.pose_history.lookup(scan_stamp, self.pose_max_gap_ns)
-                if pose is not None:
-                    if self._scan_stamp_ns is None or self._scan_stamp_ns < scan_stamp:
-                        self._scan_world = self.scan_to_points(scan_msg, pose)
-                        self._scan_stamp_ns = scan_stamp
-                else:
-                    waiting_scans.append(scan_msg)
-        self.pending_scans = waiting_scans
+        if getattr(self, 'use_3d_lidar', False):
+            candidates = list(getattr(self, 'pending_pointclouds', []))
+            waiting_clouds = deque(maxlen=10)
+            for cloud_msg in candidates:
+                cloud_stamp = stamp_to_ns(cloud_msg.header.stamp)
+                cloud_age = now_sec - cloud_stamp * 1e-9
+                if 0 <= cloud_age <= self.scan_timeout:
+                    pose = self.pose_history.lookup(cloud_stamp, self.pose_max_gap_ns)
+                    if pose is not None:
+                        if self._scan_stamp_ns is None or self._scan_stamp_ns < cloud_stamp:
+                            self._scan_world = self.pointcloud_to_points(cloud_msg, pose)
+                            self._scan_stamp_ns = cloud_stamp
+                    else:
+                        waiting_clouds.append(cloud_msg)
+            self.pending_pointclouds = waiting_clouds
+        else:
+            candidates = list(getattr(self, 'pending_scans', []))
+            if not candidates and self.scan_msg is not None:
+                candidates = [self.scan_msg]
+            waiting_scans = deque(maxlen=10)
+            for scan_msg in candidates:
+                scan_stamp = stamp_to_ns(scan_msg.header.stamp)
+                scan_age = now_sec - scan_stamp * 1e-9
+                if 0 <= scan_age <= self.scan_timeout:
+                    pose = self.pose_history.lookup(scan_stamp, self.pose_max_gap_ns)
+                    if pose is not None:
+                        if self._scan_stamp_ns is None or self._scan_stamp_ns < scan_stamp:
+                            self._scan_world = self.scan_to_points(scan_msg, pose)
+                            self._scan_stamp_ns = scan_stamp
+                    else:
+                        waiting_scans.append(scan_msg)
+            self.pending_scans = waiting_scans
         # Keep the last transformed scan while a newer one waits for odometry.
         # An empty but fresh scan is still a valid observation.
         scan_valid = self._scan_stamp_ns is not None and (
@@ -967,6 +1005,30 @@ class NeupanWamvNode(Node):
                           ranges * np.sin(angles) + self.scan_offset[1],
                           np.full_like(ranges, self.scan_height)])
         return (pose.rotation @ base + pose.position[:, None])[:2]
+
+    def pointcloud_to_points(self, msg: PointCloud2, pose=None):
+        """Filter 3D LiDAR PointCloud2 into 2D world XY via clearance bandpass."""
+        if pose is None:
+            pose = self.pose_history.lookup(stamp_to_ns(msg.header.stamp), self.pose_max_gap_ns)
+        if pose is None:
+            return None
+        try:
+            pts = pc2.read_points_numpy(msg, field_names=('x', 'y', 'z'), skip_nans=False)
+        except (ValueError, AssertionError, TypeError):
+            return None
+        lidar_offset = (self.scan_offset[0], self.scan_offset[1], self.scan_height)
+        xy, stats = filter_3d_pointcloud_world(
+            pts,
+            pose,
+            lidar_offset=lidar_offset,
+            z_min=getattr(self, 'lidar_clearance_z_min', 0.15),
+            z_max=getattr(self, 'lidar_clearance_z_max', 2.50),
+            range_max=min(60.0, self.scan_range_max),
+            grid_cell=getattr(self, 'lidar_grid_cell', 0.25),
+            return_stats=True,
+        )
+        self._last_lidar_filter_stats = stats
+        return xy
 
     def applied_thrust_callback(self, msg):
         thrust = np.array([msg.vector.x, msg.vector.y])
