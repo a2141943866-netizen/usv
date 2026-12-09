@@ -140,12 +140,14 @@ def main():
     mirror_checkpoints()
 
     print('\n=== STAGE 2: TABLE 4 / FIG 4 NARROW BRIDGE SPAN (S1) CLOSED-LOOP COMPARISON ===')
+    # Confined 5.0 m span has max symmetric bilateral clearance (5.0 - 2.414)/2 = 1.293 m;
+    # set consistent desired clearance d_max=d_safe=0.85 m across all hull-aware controllers.
     s1_methods = [
-        ('proposed', lambda: ProposedController()),
-        ('mppi_3dof', lambda: MPPI3DOFController(num_samples=512, seed=42)),
+        ('proposed', lambda: ProposedController(d_max=0.85)),
+        ('mppi_3dof', lambda: MPPI3DOFController(num_samples=1024, d_safe=0.85, seed=42)),
         ('hocbf_ellip', lambda: HOCBFQPController(envelope_mode='ellipsoid')),
         ('hocbf_circle', lambda: HOCBFQPController(envelope_mode='circle')),
-        ('kinematic_mpc', lambda: KinematicMPCController()),
+        ('kinematic_mpc', lambda: KinematicMPCController(d_max=0.85)),
         ('hybrid_astar_mpc', lambda: HybridAStarMPCController()),
     ]
     s1_results = {}
@@ -165,23 +167,23 @@ def main():
 
     print('\n=== STAGE 3: TABLE 5 / FIG 5 MULTI-VESSEL BRIDGE THROAT (S3) ABLATION STUDY ===')
     s3_ablations = [
-        ('full_proposed', lambda: ProposedController(), dict(
+        ('full_proposed', lambda: ProposedController(d_max=1.4), dict(
             z_min=0.15, z_max=2.50, enable_current=False, enable_colregs=True,
             enable_time_align=True, enable_target_switch=True, target_delay_sec=1.5,
         )),
-        ('wo_3d_filter', lambda: ProposedController(), dict(
+        ('wo_3d_filter', lambda: ProposedController(d_max=1.4), dict(
             z_min=0.15, z_max=100.0, enable_current=False, enable_colregs=True,
             enable_time_align=True, enable_target_switch=True, target_delay_sec=1.5,
         )),
-        ('wo_time_align', lambda: ProposedController(), dict(
+        ('wo_time_align', lambda: ProposedController(d_max=1.4), dict(
             z_min=0.15, z_max=2.50, enable_current=False, enable_colregs=True,
             enable_time_align=False, enable_target_switch=True, target_delay_sec=1.5,
         )),
-        ('wo_risk_selector', lambda: ProposedController(naive_decimation=True), dict(
+        ('wo_risk_selector', lambda: ProposedController(d_max=1.4, naive_decimation=True), dict(
             z_min=0.15, z_max=2.50, enable_current=False, enable_colregs=True,
             enable_time_align=True, enable_target_switch=True, target_delay_sec=1.5,
         )),
-        ('wo_target_switch', lambda: ProposedController(), dict(
+        ('wo_target_switch', lambda: ProposedController(d_max=1.4), dict(
             z_min=0.15, z_max=2.50, enable_current=False, enable_colregs=True,
             enable_time_align=True, enable_target_switch=False, target_delay_sec=1.5,
         )),
@@ -199,7 +201,7 @@ def main():
     print('\n=== STAGE 4: FIG 6(b) MULTI-SCENARIO TIMING & S2/S4 STRESS RUNS ===')
     run_gazebo_episode(
         'S2',
-        lambda: ProposedController(),
+        lambda: ProposedController(d_max=0.95),
         RESULTS_DIR / 'S2_proposed.json',
         RESULTS_DIR / 'logs/S2_proposed',
         z_min=0.15, z_max=2.50, enable_current=True, current_amp=0.20, enable_colregs=False,
@@ -207,7 +209,7 @@ def main():
     mirror_checkpoints()
     run_gazebo_episode(
         'S3',
-        lambda: ProposedController(),
+        lambda: ProposedController(d_max=1.4),
         RESULTS_DIR / 'S4_proposed_current.json',
         RESULTS_DIR / 'logs/S4_proposed_current',
         z_min=0.15, z_max=2.50, enable_current=True, current_amp=0.25, enable_colregs=True,

@@ -1,0 +1,14 @@
+{
+  "thrust_N": 60.0,
+  "mode": "diff",
+  "tl_N": 60.0,
+  "tr_N": 36.0,
+  "num_samples": 90,
+  "steady_u_mps": 3.2415,
+  "steady_abs_v_mps": 0.0745,
+  "steady_abs_r_rps": 0.0608,
+  "max_pitch_deg": 3.102,
+  "rmse_2s_standard_fossen_m": 0.1125,
+  "rmse_2s_fossen_with_com_m": 0.1486,
+  "rmse_2s_gazebo_matched_m": 0.005
+}

@@ -97,10 +97,12 @@ def _sample_polyline_at(s_query, cum, pts):
 class ProposedController:
     name = 'Proposed (DUNE+3-DOF NRMP)'
 
-    def __init__(self, config_path=DEFAULT_CONFIG, ref_speed=1.8, naive_decimation=False):
+    def __init__(self, config_path=DEFAULT_CONFIG, ref_speed=1.8, naive_decimation=False, d_max=None):
         self.config_path = str(config_path)
         self.planner = neupan.init_from_yaml(self.config_path)
         self.planner.set_reference_speed(ref_speed)
+        if d_max is not None:
+            self.planner.update_adjust_parameters(d_max=float(d_max))
         self.ref_speed = ref_speed
         self.naive_decimation = naive_decimation
         self._cruise_q_s = self.planner.adjust_parameters[0].detach().clone()
@@ -197,11 +199,12 @@ class MPPI3DOFController:
         self,
         config_path=DEFAULT_CONFIG,
         ref_speed=1.8,
-        num_samples=512,
-        horizon=20,
+        num_samples=1024,
+        horizon=24,
         dt=0.1,
-        temp_lambda=18.0,
-        noise_std=45.0,
+        temp_lambda=65.0,
+        noise_std=110.0,
+        d_safe=1.6,
         device=None,
         seed=42,
     ):
@@ -212,6 +215,7 @@ class MPPI3DOFController:
         self.dt = float(dt)
         self.temp_lambda = float(temp_lambda)
         self.noise_std = float(noise_std)
+        self.d_safe = float(d_safe)
         if device is None:
             device = 'cuda' if torch.cuda.is_available() else 'cpu'
         self.device = torch.device(device)
@@ -247,7 +251,9 @@ class MPPI3DOFController:
     def reset(self, start, goal, waypoints=None):
         self.goal = np.asarray(goal, dtype=float).reshape(3, 1)
         if waypoints is not None and len(waypoints) >= 2:
-            self.waypoints_xy = np.array([[w[0], w[1]] for w in waypoints], dtype=float)
+            self.waypoints_xy = np.array(
+                [[float(np.ravel(w)[0]), float(np.ravel(w)[1])] for w in waypoints], dtype=float
+            )
         else:
             s = np.asarray(start, dtype=float).reshape(-1)
             self.waypoints_xy = np.array([[s[0], s[1]], [self.goal[0, 0], self.goal[1, 0]]], dtype=float)
@@ -347,7 +353,7 @@ class MPPI3DOFController:
         r = torch.full((self.K,), float(s0[5]), dtype=torch.float32, device=self.device)
 
         costs = torch.zeros(self.K, dtype=torch.float32, device=self.device)
-        d_safe = 1.6
+        d_safe = self.d_safe
         d_hard = 0.35
 
         for t in range(self.T):
@@ -377,16 +383,16 @@ class MPPI3DOFController:
             pos_err2 = (x - ref_xy_t[t, 0]) ** 2 + (y - ref_xy_t[t, 1]) ** 2
             ang_diff = torch.atan2(torch.sin(psi - ref_psi_t[t]), torch.cos(psi - ref_psi_t[t]))
             w_term = 3.0 if dist_goal < 6.0 else 1.0
-            costs += w_term * (2.5 * pos_err2 + 3.0 * ang_diff ** 2)
-            costs += 2.0 * (u - ref_u_t[t]) ** 2 + 4.0 * v ** 2
-            costs += 0.15 * ((Tl / self.max_thrust) ** 2 + (Tr / self.max_thrust) ** 2)
+            costs += w_term * (4.5 * pos_err2 + 2.5 * ang_diff ** 2)
+            costs += 2.5 * (u - ref_u_t[t]) ** 2 + 3.0 * v ** 2
+            costs += 0.12 * ((Tl / self.max_thrust) ** 2 + (Tr / self.max_thrust) ** 2)
 
             if obs_t is not None:
                 obs_cur = obs_t if obs_v_t is None else obs_t + obs_v_t * ((t + 1) * self.dt)
                 clr = self._batch_hull_clearance(x, y, psi, obs_cur, obs_r_t)
-                costs += 40.0 * torch.relu(d_safe - clr) ** 2
-                costs += 600.0 * torch.relu(d_hard - clr) ** 2
-                costs += torch.where(clr <= 0.0, torch.full_like(clr, 5000.0), torch.zeros_like(clr))
+                costs += 35.0 * torch.relu(d_safe - clr) ** 2
+                costs += 450.0 * torch.relu(d_hard - clr) ** 2
+                costs += 2500.0 * torch.relu(-clr)
 
         # Importance weights
         beta = torch.min(costs)
@@ -435,7 +441,9 @@ class HOCBFQPController:
     def reset(self, start, goal, waypoints=None):
         self.goal = np.asarray(goal, dtype=float).reshape(3, 1)
         if waypoints is not None and len(waypoints) >= 2:
-            self.waypoints_xy = np.array([[w[0], w[1]] for w in waypoints], dtype=float)
+            self.waypoints_xy = np.array(
+                [[float(np.ravel(w)[0]), float(np.ravel(w)[1])] for w in waypoints], dtype=float
+            )
         else:
             s = np.asarray(start, dtype=float).reshape(-1)
             self.waypoints_xy = np.array([[s[0], s[1]], [self.goal[0, 0], self.goal[1, 0]]], dtype=float)
@@ -561,7 +569,7 @@ class KinematicMPCController:
 
     name = 'Kinematic MPC'
 
-    def __init__(self, config_path=DEFAULT_CONFIG, ref_speed=1.8):
+    def __init__(self, config_path=DEFAULT_CONFIG, ref_speed=1.8, d_max=None):
         cfg = yaml.safe_load(Path(config_path).read_text())
         kin_robot = dict(
             kinematics='diff',
@@ -582,6 +590,8 @@ class KinematicMPCController:
             adjust_kwargs=cfg['adjust'],
             train_kwargs={},
         )
+        if d_max is not None:
+            self.planner.update_adjust_parameters(d_max=float(d_max))
         self.wamv = load_wamv_robot(config_path)
         self.prev_thrust = np.zeros(2)
         self.goal = None

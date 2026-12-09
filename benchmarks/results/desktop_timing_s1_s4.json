@@ -1,0 +1,53 @@
+{
+  "cpu_model": "13th Gen Intel(R) Core(TM) i7-13650HX",
+  "scenarios": {
+    "S1": {
+      "scenario": "S1",
+      "source_json": "S1_proposed.json",
+      "samples": 50,
+      "mean_perc_ms": 5.788,
+      "mean_ctrl_ms": 73.808,
+      "mean_total_ms": 79.596,
+      "p95_total_ms": 90.004,
+      "max_total_ms": 92.156,
+      "vm_mean_total_ms": 208.654,
+      "vm_p95_total_ms": 273.629
+    },
+    "S2": {
+      "scenario": "S2",
+      "source_json": "S2_proposed.json",
+      "samples": 50,
+      "mean_perc_ms": 7.078,
+      "mean_ctrl_ms": 76.26,
+      "mean_total_ms": 83.338,
+      "p95_total_ms": 90.488,
+      "max_total_ms": 103.505,
+      "vm_mean_total_ms": 213.783,
+      "vm_p95_total_ms": 274.904
+    },
+    "S3": {
+      "scenario": "S3",
+      "source_json": "S3_ablation_full_proposed.json",
+      "samples": 50,
+      "mean_perc_ms": 5.933,
+      "mean_ctrl_ms": 77.169,
+      "mean_total_ms": 83.102,
+      "p95_total_ms": 88.409,
+      "max_total_ms": 90.734,
+      "vm_mean_total_ms": 214.515,
+      "vm_p95_total_ms": 286.779
+    },
+    "S4": {
+      "scenario": "S3",
+      "source_json": "S4_proposed_current.json",
+      "samples": 50,
+      "mean_perc_ms": 5.737,
+      "mean_ctrl_ms": 78.502,
+      "mean_total_ms": 84.239,
+      "p95_total_ms": 95.191,
+      "max_total_ms": 103.634,
+      "vm_mean_total_ms": 215.486,
+      "vm_p95_total_ms": 287.83
+    }
+  }
+}

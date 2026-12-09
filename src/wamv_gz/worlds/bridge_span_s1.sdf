@@ -12,7 +12,7 @@
 
     <physics name="1ms" type="ode">
       <max_step_size>0.001</max_step_size>
-      <real_time_factor>1.0</real_time_factor>
+      <real_time_factor>0.35</real_time_factor>
     </physics>
 
     <plugin filename="gz-sim-physics-system" name="gz::sim::systems::Physics"> </plugin>
@@ -145,7 +145,7 @@
     <!-- Low navigation buoys (0.4 m above water; below horizontal LiDAR plane, detected by camera) -->
     <model name="buoy_orange_1">
       <static>true</static>
-      <pose>11.5 -1.6 0 0 0 0</pose>
+      <pose>11.5 -2.6 0 0 0 0</pose>
       <link name="link">
         <collision name="collision">
           <geometry><cylinder><radius>0.3</radius><length>0.8</length></cylinder></geometry>

@@ -1,0 +1,26 @@
+{
+  "input_counts": {
+    "real": 200,
+    "vessel_bodies": 3,
+    "colregs_virtual": 108,
+    "total": 311
+  },
+  "proposed_select_by_clearance": {
+    "total": 100,
+    "near_3m_buoy_kept": true,
+    "vessel_bodies_kept": 3,
+    "colregs_virtual_kept": 80,
+    "real_points_kept": 17,
+    "risk_slots_75": 75,
+    "coverage_slots_25": 25
+  },
+  "naive_uniform_decimation": {
+    "total": 100,
+    "near_3m_buoy_kept": false,
+    "vessel_bodies_kept": 1,
+    "colregs_virtual_kept": 35,
+    "real_points_kept": 64,
+    "risk_slots_75": 75,
+    "coverage_slots_25": 25
+  }
+}

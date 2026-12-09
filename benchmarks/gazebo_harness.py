@@ -86,7 +86,7 @@ SCENARIOS = {
             box_polygon(25.0, 16.5, 6.0, 20.0),
             box_polygon(25.0, -16.5, 6.0, 20.0),
         ],
-        'buoys': [(11.5, -1.6, 0.3), (36.5, 1.4, 0.3)],
+        'buoys': [(11.5, -2.6, 0.3), (36.5, 1.4, 0.3)],
         'target_topics': [],
         'max_sim_time': 65.0,
     },
@@ -102,7 +102,7 @@ SCENARIOS = {
             box_polygon(42.0, 10.5, 5.0, 20.0),
             box_polygon(42.0, -14.9, 5.0, 20.0),
         ],
-        'buoys': [(11.0, 0.5, 0.3), (31.0, 0.2, 0.3)],
+        'buoys': [(11.0, -0.3, 0.3), (31.0, 1.5, 0.3)],
         'target_topics': [],
         'max_sim_time': 85.0,
     },
@@ -110,19 +110,19 @@ SCENARIOS = {
         'world': 'bridge_multi_vessel_s3.sdf',
         'start': [0.0, 0.0, 0.0],
         'goal': [64.0, 0.0, 0.0],
-        'waypoints': [[0.0, 0.0, 0.0], [64.0, 0.0, 0.0]],
+        'waypoints': [[0.0, 0.0, 0.0], [44.0, 0.0, 0.0], [58.0, 0.0, 0.0], [64.0, 0.0, 0.0]],
         'bridge_x': 52.0,
         'piers': [
             box_polygon(52.0, 14.0, 6.0, 20.0),
             box_polygon(52.0, -14.0, 6.0, 20.0),
         ],
-        'buoys': [(16.0, 1.2, 0.3)],
+        'buoys': [(14.0, 1.3, 0.3)],
         'target_topics': [
             '/target_vessel_1/odometry',
             '/target_vessel_2/odometry',
             '/target_vessel_3/odometry',
         ],
-        'max_sim_time': 95.0,
+        'max_sim_time': 105.0,
     },
 }
 
@@ -168,7 +168,19 @@ class GazeboStack:
         self.procs.append((p, f))
         return p
 
+    @staticmethod
+    def cleanup_stale():
+        for pat in (
+            'gz sim -s',
+            'parameter_bridge',
+            'neupan_wamv.thrust_guard',
+            'neupan_wamv.vision_detector_node',
+        ):
+            subprocess.run(['pkill', '-9', '-f', pat], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        time.sleep(0.8)
+
     def start(self, log_dir):
+        self.cleanup_stale()
         log_dir = Path(log_dir)
         log_dir.mkdir(parents=True, exist_ok=True)
         ros_setup = f"source /opt/ros/jazzy/setup.bash && source {ROOT}/install/setup.bash"
@@ -257,7 +269,7 @@ class ClosedLoopRunnerNode(Node):
         enable_time_align=True,
         enable_target_switch=True,
         target_delay_sec=0.0,
-        wall_timeout_sec=180.0,
+        wall_timeout_sec=360.0,
     ):
         super().__init__(
             'oe_benchmark_runner',
@@ -300,6 +312,9 @@ class ClosedLoopRunnerNode(Node):
         self._rule_bent = False
         self._rule_bent_target = None
         self._last_rule_bend_ns = None
+        self._progress_anchor = None
+        self._last_reroute_ns = None
+        self._last_points_world = None
 
         self.wamv_verts = np.asarray(
             controller.planner.robot.vertices if hasattr(controller, 'planner')
@@ -525,8 +540,16 @@ class ClosedLoopRunnerNode(Node):
             if self._rule_bent:
                 self._rule_bent = False
                 self._rule_bent_target = None
-                self.controller.planner.update_initial_path_from_goal(
-                    self.state[:3].copy(), np.asarray(self.sc['goal']).reshape(3, 1)
+                cur_x = float(self.state[0, 0])
+                downstream = [
+                    np.array([[w[0]], [w[1]], [w[2]]], dtype=float)
+                    for w in self.sc['waypoints'][1:]
+                    if w[0] > cur_x + 2.0
+                ]
+                if not downstream:
+                    downstream = [np.asarray(self.sc['goal'], dtype=float).reshape(3, 1)]
+                self.controller.planner.update_initial_path_from_waypoints(
+                    [self.state[:3].copy(), *downstream]
                 )
                 self.controller.planner.reset()
             return
@@ -556,20 +579,93 @@ class ClosedLoopRunnerNode(Node):
             gd = max(1e-6, math.hypot(gx - x, gy - y))
             dx, dy = (gx - x) / gd, (gy - y) / gd
             px, py = dy, -dx
-            off = 6.5
-            lead = min(10.0, 0.4 * math.hypot(sel.p[0, 0] - x, sel.p[1, 0] - y))
+            off = 5.5
+            lead = min(8.0, 0.4 * math.hypot(sel.p[0, 0] - x, sel.p[1, 0] - y))
+            pass_x = min(float(sel.p[0, 0]), self.sc['bridge_x'] - 10.0)
+            downstream = [
+                np.array([[w[0]], [w[1]], [w[2]]], dtype=float)
+                for w in self.sc['waypoints'][1:]
+                if w[0] > pass_x + 2.0
+            ]
+            if not downstream:
+                downstream = [np.asarray(self.sc['goal'], dtype=float).reshape(3, 1)]
+            nxt = downstream[0]
             wps = [
                 np.array([[x], [y], [psi]]),
                 np.array([[x + dx * lead + px * off], [y + dy * lead + py * off], [psi]]),
-                np.array([[sel.p[0, 0] + px * off], [sel.p[1, 0] + py * off],
-                          [math.atan2(gy - (sel.p[1, 0] + py * off), gx - (sel.p[0, 0] + px * off))]]),
-                np.asarray(self.sc['goal']).reshape(3, 1),
+                np.array([[pass_x + px * off], [sel.p[1, 0] + py * off],
+                          [math.atan2(float(nxt[1, 0]) - (sel.p[1, 0] + py * off),
+                                      float(nxt[0, 0]) - (pass_x + px * off))]]),
+                *downstream,
             ]
             self.controller.planner.update_initial_path_from_waypoints(wps)
             self.controller.planner.reset()
             self._rule_bent = True
             self._rule_bent_target = sel.name
             self._last_rule_bend_ns = int(epoch_ns)
+
+    def _check_stall_and_reroute(self, now_ns, give_way):
+        """Mirror neupan_node.py check_stall_and_reroute() to escape dead-ahead local minima."""
+        if not hasattr(self.controller, 'planner') or self._rule_bent or give_way:
+            return
+        x, y, psi = float(self.state[0, 0]), float(self.state[1, 0]), float(self.state[2, 0])
+        gx, gy = float(self.sc['goal'][0]), float(self.sc['goal'][1])
+        goal_dist = math.hypot(gx - x, gy - y)
+        if self._progress_anchor is None:
+            self._progress_anchor = (goal_dist, now_ns)
+            return
+        adist, at_ns = self._progress_anchor
+        if goal_dist < adist - 0.4:
+            self._progress_anchor = (goal_dist, now_ns)
+            return
+        if goal_dist < 4.0:
+            self._progress_anchor = (goal_dist, now_ns)
+            return
+        if (now_ns - at_ns) * 1e-9 < 2.0:
+            return
+        if self._last_reroute_ns is not None and (now_ns - self._last_reroute_ns) * 1e-9 < 6.0:
+            return
+        pts = self._last_points_world
+        if pts is None or pts.shape[1] == 0:
+            self._progress_anchor = (goal_dist, now_ns)
+            return
+        c, s = math.cos(psi), math.sin(psi)
+        rel = np.array([[c, s], [-s, c]]) @ (pts - np.array([[x], [y]]))
+        ahead = (rel[0] > 0.5) & (rel[0] < 12.0) & (np.abs(rel[1]) < 2.5)
+        if not np.any(ahead):
+            self._progress_anchor = (goal_dist, now_ns)
+            return
+        corridor = rel[:, ahead]
+        blocker = corridor[:, np.argmin(corridor[0])]
+        left = corridor[1][corridor[1] > 0]
+        right = corridor[1][corridor[1] < 0]
+        left_clear = float(left.min()) if left.size else math.inf
+        right_clear = float(-right.max()) if right.size else math.inf
+        side = 1.0 if left_clear >= right_clear else -1.0
+        wx = x + c * float(blocker[0]) - s * float(blocker[1])
+        wy = y + s * float(blocker[0]) + c * float(blocker[1])
+        dirx, diry = (gx - x) / max(goal_dist, 1e-6), (gy - y) / max(goal_dist, 1e-6)
+        esc = np.array([wx, wy]) + side * 3.2 * np.array([-diry, dirx])
+        # Preserve downstream scenario bridge-entry waypoints ahead of the escape point
+        downstream = [
+            np.array([[w[0]], [w[1]], [w[2]]], dtype=float)
+            for w in self.sc['waypoints'][1:]
+            if w[0] > esc[0] + 2.0
+        ]
+        if not downstream:
+            downstream = [np.asarray(self.sc['goal'], dtype=float).reshape(3, 1)]
+        next_wp = downstream[0]
+        esc_yaw = math.atan2(float(next_wp[1, 0]) - esc[1], float(next_wp[0, 0]) - esc[0])
+        wps = [
+            np.array([[x], [y], [psi]], dtype=float),
+            np.array([[esc[0]], [esc[1]], [esc_yaw]], dtype=float),
+            *downstream,
+        ]
+        self.controller.planner.update_initial_path_from_waypoints(wps)
+        self.controller.planner.reset()
+        self._last_reroute_ns = now_ns
+        self._progress_anchor = (goal_dist, now_ns)
+        print(f"[ANTI-STALL] {self.scenario_id} rerouted via ({esc[0]:.1f}, {esc[1]:.1f}) side={'L' if side > 0 else 'R'}")
 
     def _compute_true_clearances(self):
         cur_pose = self.state[:3, 0].copy()
@@ -627,6 +723,8 @@ class ClosedLoopRunnerNode(Node):
             self.curr_pub.publish(Vector3(x=float(vx_curr), y=float(vy_curr), z=0.0))
 
         points, vels, radii, groups, give_way, t_perc_ms = self._consume_lidar_and_vision(now_ns)
+        self._last_points_world = points
+        self._check_stall_and_reroute(now_ns, give_way)
         tl, tr, info = self.controller.step(
             self.state, points, vels, radii, groups, give_way=give_way
         )

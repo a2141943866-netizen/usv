@@ -7,12 +7,19 @@ from pathlib import Path
 
 import matplotlib
 matplotlib.use('Agg')
+from matplotlib import font_manager
 import matplotlib.pyplot as plt
 import matplotlib.patches as patches
 import numpy as np
 
 
 def configure_fonts(lang):
+    for fp in ('/mnt/c/Windows/Fonts/msyh.ttc', '/mnt/c/Windows/Fonts/simhei.ttf'):
+        if Path(fp).exists():
+            try:
+                font_manager.fontManager.addfont(fp)
+            except Exception:
+                pass
     plt.rcParams.update({
         'figure.dpi': 300,
         'savefig.dpi': 300,
@@ -21,7 +28,7 @@ def configure_fonts(lang):
     })
     if lang == 'zh':
         plt.rcParams['font.sans-serif'] = [
-            'Noto Sans CJK SC', 'WenQuanYi Micro Hei', 'SimHei', 'Microsoft YaHei', 'DejaVu Sans'
+            'Microsoft YaHei', 'SimHei', 'Noto Sans CJK SC', 'WenQuanYi Micro Hei', 'DejaVu Sans'
         ]
     else:
         plt.rcParams['font.sans-serif'] = ['DejaVu Sans', 'Arial', 'Helvetica']
@@ -29,14 +36,14 @@ def configure_fonts(lang):
 
 def draw_box(ax, x, y, w, h, title, lines, edge='#1d4ed8', face='#eff6ff', title_color='#1e3a8a', lw=1.6, ls='-'):
     box = patches.FancyBboxPatch(
-        (x, y), w, h, boxstyle='round,pad=0.015,rounding_size=0.02',
+        (x, y), w, h, boxstyle='round,pad=0.0,rounding_size=0.018',
         facecolor=face, edgecolor=edge, linewidth=lw, linestyle=ls, zorder=2
     )
     ax.add_patch(box)
-    ax.text(x + w / 2, y + h - 0.032, title, ha='center', va='top',
+    ax.text(x + w / 2, y + h - 0.020, title, ha='center', va='top',
             fontsize=8.6, fontweight='bold', color=title_color, zorder=3)
     body = '\n'.join(lines)
-    ax.text(x + 0.015, y + h - 0.085, body, ha='left', va='top',
+    ax.text(x + 0.012, y + h - 0.072, body, ha='left', va='top',
             fontsize=7.3, color='#1e293b', linespacing=1.35, zorder=3)
 
 
@@ -151,7 +158,7 @@ def plot_fig1_architecture(out_dir, lang):
 
     # Column 3: PAN (DUNE + NRMP) dashed container (x: 0.505..0.775)
     pan_outer = patches.FancyBboxPatch(
-        (0.505, 0.08), 0.27, 0.86, boxstyle='round,pad=0.012,rounding_size=0.02',
+        (0.505, 0.08), 0.27, 0.86, boxstyle='round,pad=0.0,rounding_size=0.018',
         facecolor='#faf5ff', edgecolor='#7c3aed', linewidth=1.8, linestyle='--', zorder=1
     )
     ax.add_patch(pan_outer)
@@ -167,13 +174,13 @@ def plot_fig1_architecture(out_dir, lang):
             '• 6层串行MLP (LayerNorm-Tanh/ReLU)',
             '• 直接输出对偶乘子 μ_t ≥ 0 (无需在线QP)',
             '• 合成世界系分离法向 λ_t = -R_t G^T μ_t',
-            '• 圆盘支撑修正 r_i‖λ_t‖₂ + NRMP前缀选点',
+            '• 圆盘支撑修正 r_i ||λ_t||_2 + NRMP前缀选点',
         ] if zh else [
             '• SDF 10-Vertex Conservative Hull Gp ≤ h',
             '• 6-Layer MLP (LayerNorm-Tanh / ReLU)',
             '• Direct Dual Multipliers μ_t ≥ 0 (No QP)',
             '• World Separating Normal λ_t = -R_t G^T μ_t',
-            '• Disk Support r_i‖λ_t‖₂ + NRMP Prefix',
+            '• Disk Support r_i ||λ_t||_2 + NRMP Prefix',
         ]),
         edge='#7c3aed', face='white', title_color='#6d28d9',
     )
@@ -246,20 +253,28 @@ def plot_fig1_architecture(out_dir, lang):
 
     # Clean non-overlapping arrows
     draw_arrow(ax, 0.13, 0.70, 0.13, 0.63, '原始点云/图像' if zh else 'Raw Cloud/RGB-D', lx=0.13, ly=0.665)
-    draw_arrow(ax, 0.245, 0.50, 0.285, 0.50, '世界系障碍' if zh else 'World Pts', lx=0.265, ly=0.535)
-    draw_arrow(ax, 0.245, 0.17, 0.285, 0.34, '虚拟点+速度' if zh else 'Rule Pts+Vel', lx=0.265, ly=0.22)
-    draw_arrow(ax, 0.465, 0.64, 0.52, 0.70, '精选点云\n(≤100)' if zh else 'Selected\n(≤100)', lx=0.492, ly=0.73)
-    draw_arrow(ax, 0.60, 0.53, 0.60, 0.46, 'μ_t, λ_t', color='#7c3aed', lx=0.565, ly=0.495)
-    draw_arrow(ax, 0.68, 0.46, 0.68, 0.53, '名义轨迹 s_t' if zh else 'Nominal s_t', color='#7c3aed', lx=0.725, ly=0.495)
-    draw_arrow(ax, 0.76, 0.28, 0.81, 0.66, '[T_L, T_R]*', color='#dc2626', lx=0.785, ly=0.50)
-    draw_arrow(ax, 0.897, 0.54, 0.897, 0.46, '执行推力(N)' if zh else 'Thrust (N)', color='#dc2626', lx=0.945, ly=0.50)
+    draw_arrow(ax, 0.245, 0.50, 0.285, 0.50, '世界系障碍' if zh else 'World Pts', lx=0.265, ly=0.538)
+    # Orthogonal route from Box 3 to Box 4
+    ax.plot([0.245, 0.265, 0.265], [0.17, 0.17, 0.34], color='#334155', lw=1.4, zorder=4)
+    draw_arrow(ax, 0.265, 0.34, 0.285, 0.34, '', color='#334155')
+    ax.text(0.265, 0.23, '虚拟点+速度' if zh else 'Rule Pts+Vel', ha='center', va='center', fontsize=6.9, color='#334155',
+            bbox=dict(boxstyle='round,pad=0.14', facecolor='white', edgecolor='none', alpha=0.9), zorder=6)
+    draw_arrow(ax, 0.465, 0.68, 0.52, 0.68, '精选点云\n(≤100)' if zh else 'Selected\n(≤100)', lx=0.492, ly=0.735)
+    draw_arrow(ax, 0.60, 0.53, 0.60, 0.46, 'μ_t, λ_t', color='#7c3aed', lx=0.558, ly=0.495)
+    draw_arrow(ax, 0.68, 0.46, 0.68, 0.53, '名义轨迹 s_t' if zh else 'Nominal s_t', color='#7c3aed', lx=0.732, ly=0.495)
+    # Clean orthogonal route from Box 5 (NRMP) to Box 6 (ThrustGuard) through corridor x=0.79
+    ax.plot([0.76, 0.792, 0.792], [0.28, 0.28, 0.72], color='#dc2626', lw=1.5, zorder=4)
+    draw_arrow(ax, 0.792, 0.72, 0.81, 0.72, '', color='#dc2626')
+    ax.text(0.792, 0.50, '[T_L, T_R]*', ha='center', va='center', fontsize=6.9, color='#dc2626',
+            bbox=dict(boxstyle='round,pad=0.14', facecolor='white', edgecolor='none', alpha=0.92), zorder=6)
+    draw_arrow(ax, 0.897, 0.54, 0.897, 0.46, '执行推力(N)' if zh else 'Thrust (N)', color='#dc2626', lx=0.946, ly=0.50)
     # Feedback line along bottom margin (clean orthogonal path, zero overlap!)
-    ax.plot([0.897, 0.897, 0.64, 0.64], [0.11, 0.03, 0.03, 0.11], color='#475569', lw=1.3, zorder=4)
+    ax.plot([0.897, 0.897, 0.64, 0.64], [0.11, 0.028, 0.028, 0.11], color='#475569', lw=1.4, zorder=4)
     draw_arrow(ax, 0.64, 0.05, 0.64, 0.11, '', color='#475569')
-    ax.text(0.77, 0.045, '6-DOF 状态反馈 [x, y, ψ, u, v, r] 与 /applied 回传' if zh
+    ax.text(0.77, 0.032, '6-DOF 状态反馈 [x, y, ψ, u, v, r] 与 /applied 回传' if zh
             else '6-DOF State Feedback [x, y, ψ, u, v, r] & /applied Feedback',
             ha='center', va='bottom', fontsize=7.0, color='#334155',
-            bbox=dict(boxstyle='round,pad=0.15', facecolor='white', edgecolor='none', alpha=0.9))
+            bbox=dict(boxstyle='round,pad=0.14', facecolor='white', edgecolor='none', alpha=0.92))
 
     out_path = Path(out_dir) / 'fig1_system_architecture.png'
     fig.savefig(out_path, bbox_inches='tight')
@@ -316,8 +331,8 @@ def plot_fig3_perception_and_colregs(out_dir, lang):
     # (b) Time-aligned COLREGs virtual field + Rule 14 starboard detour
     ax1.add_patch(patches.Rectangle((49.0, 4.0), 6.0, 8.0, facecolor='#475569', edgecolor='#1e293b', lw=1.2))
     ax1.add_patch(patches.Rectangle((49.0, -12.0), 6.0, 8.0, facecolor='#475569', edgecolor='#1e293b', lw=1.2))
-    ax1.text(52.0, 8.0, '北桥墩' if zh else 'North Pier', ha='center', va='center', color='white', fontsize=8.5, fontweight='bold')
-    ax1.text(52.0, -8.0, '南桥墩' if zh else 'South Pier', ha='center', va='center', color='white', fontsize=8.5, fontweight='bold')
+    ax1.text(52.0, 8.0, '北桥墩' if zh else 'North\nPier', ha='center', va='center', color='white', fontsize=8.5, fontweight='bold')
+    ax1.text(52.0, -8.0, '南桥墩' if zh else 'South\nPier', ha='center', va='center', color='white', fontsize=8.5, fontweight='bold')
 
     # Target vessel + delayed old pose + keep-clear ring + starboard lane divider + physical disk
     tx, ty = 26.0, 0.2

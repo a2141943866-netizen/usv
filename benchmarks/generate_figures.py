@@ -16,6 +16,7 @@ import sys
 
 import matplotlib
 matplotlib.use('Agg')
+from matplotlib import font_manager
 import matplotlib.pyplot as plt
 import matplotlib.patches as patches
 from matplotlib.gridspec import GridSpec
@@ -35,6 +36,12 @@ CONFIG = ROOT / 'src/neupan_wamv/config/planner_usv3dof.yaml'
 
 
 def configure_fonts(lang):
+    for fp in ('/mnt/c/Windows/Fonts/msyh.ttc', '/mnt/c/Windows/Fonts/simhei.ttf'):
+        if Path(fp).exists():
+            try:
+                font_manager.fontManager.addfont(fp)
+            except Exception:
+                pass
     plt.rcParams.update({
         'figure.dpi': 300,
         'savefig.dpi': 300,
@@ -52,7 +59,7 @@ def configure_fonts(lang):
     })
     if lang == 'zh':
         plt.rcParams['font.sans-serif'] = [
-            'Noto Sans CJK SC', 'WenQuanYi Micro Hei', 'SimHei', 'Microsoft YaHei', 'DejaVu Sans'
+            'Microsoft YaHei', 'SimHei', 'Noto Sans CJK SC', 'WenQuanYi Micro Hei', 'DejaVu Sans'
         ]
     else:
         plt.rcParams['font.sans-serif'] = ['DejaVu Sans', 'Arial', 'Helvetica']
@@ -85,12 +92,12 @@ def plot_fig2_dune_verification(out_dir, lang):
     # (a) 10-vertex convex hull vs circumscribed circle inside 5.0 m bridge span
     ax0 = fig.add_subplot(gs[0, 0])
     r_circ = float(np.max(np.linalg.norm(verts, axis=0)))
-    ax0.add_patch(patches.Rectangle((-4.0, 2.5), 8.0, 1.3, facecolor='#475569', edgecolor='#1e293b', alpha=0.85))
-    ax0.add_patch(patches.Rectangle((-4.0, -3.8), 8.0, 1.3, facecolor='#475569', edgecolor='#1e293b', alpha=0.85))
+    ax0.add_patch(patches.Rectangle((-4.0, 2.5), 8.0, 1.1, facecolor='#475569', edgecolor='#1e293b', alpha=0.85))
+    ax0.add_patch(patches.Rectangle((-4.0, -3.6), 8.0, 1.1, facecolor='#475569', edgecolor='#1e293b', alpha=0.85))
     hull_loop = np.hstack((verts, verts[:, :1]))
     ax0.fill(verts[0], verts[1], color='#60a5fa', alpha=0.25)
     ax0.plot(hull_loop[0], hull_loop[1], '-o', color='#1d4ed8', lw=1.8, ms=3.5,
-             label='10顶点保守凸包 (半宽 1.21 m)' if zh else '10-Vertex Convex Hull (Half-Width 1.21 m)')
+             label='10顶点保守凸包 (半宽 1.21 m)' if zh else '10-Vertex Hull (Half-W 1.21 m)')
     circ = patches.Circle((0, 0), r_circ, fill=False, ls='--', lw=1.8, color='#dc2626',
                           label=f'外接圆近似 (R={r_circ:.2f} m)' if zh else f'Circumscribed Circle (R={r_circ:.2f} m)')
     ax0.add_patch(circ)
@@ -99,16 +106,16 @@ def plot_fig2_dune_verification(out_dir, lang):
     ax0.scatter([-2.37, -2.37], [1.03, -1.03], c='#dc2626', marker='^', s=42, zorder=5,
                 label='双推进器 (y=±1.03 m)' if zh else 'Dual Thrusters (y=±1.03 m)')
     ax0.text(0.0, 3.05, '北桥墩 (y ≥ 2.5 m)' if zh else 'North Pier (y ≥ 2.5 m)',
-             ha='center', va='center', color='white', fontsize=8.5, fontweight='bold')
+             ha='center', va='center', color='white', fontsize=8.2, fontweight='bold')
     ax0.text(0.0, -3.05, '南桥墩 (y ≤ -2.5 m, 净宽 5.0 m)' if zh else 'South Pier (y ≤ -2.5 m, 5.0 m Span)',
-             ha='center', va='center', color='white', fontsize=8.0, fontweight='bold')
+             ha='center', va='center', color='white', fontsize=7.8, fontweight='bold')
     ax0.set_xlim(-3.7, 3.7)
-    ax0.set_ylim(-3.8, 3.8)
+    ax0.set_ylim(-3.65, 5.25)
     ax0.set_aspect('equal')
     ax0.set_xlabel('船体纵向 $x_b$ (m)' if zh else 'Body Longitudinal $x_b$ (m)')
     ax0.set_ylabel('船体横向 $y_b$ (m)' if zh else 'Body Lateral $y_b$ (m)')
     ax0.set_title('(a) WAM-V 10顶点凸包与外接圆对比' if zh else '(a) 10-Vertex Hull vs. Circumscribed Circle')
-    ax0.legend(loc='upper right', framealpha=0.92, fontsize=7.2)
+    ax0.legend(loc='upper center', ncol=1, framealpha=0.96, fontsize=7.1)
 
     # (b) Learned DUNE distance contours
     ax1 = fig.add_subplot(gs[0, 1])
@@ -196,7 +203,7 @@ def plot_fig4_s1_closed_loop(out_dir, lang):
                                         facecolor='#334155', edgecolor='#0f172a', lw=1.2, zorder=3))
     ax0.text(25.0, 4.5, '北桥墩\n(North Pier)' if zh else 'North Pier', ha='center', va='center', color='white', fontsize=8.5, zorder=4)
     ax0.text(25.0, -4.5, '南桥墩\n(South Pier)' if zh else 'South Pier', ha='center', va='center', color='white', fontsize=8.5, zorder=4)
-    for bx, by, br in [(11.5, -1.6, 0.3), (36.5, 1.4, 0.3)]:
+    for bx, by, br in [(11.5, -2.6, 0.3), (36.5, 1.4, 0.3)]:
         ax0.add_patch(patches.Circle((bx, by), br + 0.15, facecolor='#f97316', edgecolor='#9a3412', lw=1.0, zorder=5))
 
     prop_tr = data['proposed']['trace']
@@ -352,7 +359,7 @@ def plot_fig6_hydro_and_timing(out_dir, lang):
         e_gz = [r['rmse_2s_gazebo_matched_m'] for r in cal]
         pitch = [r['max_pitch_deg'] for r in cal]
 
-        l1, = ax0.plot(Ts, e_fos, '-s', color='#64748b', ls='--', lw=1.8, ms=5.5,
+        l1, = ax0.plot(Ts, e_fos, marker='s', color='#64748b', ls='--', lw=1.8, ms=5.5,
                        label='标准 Fossen 模型 2 s RMSE (m)' if zh else 'Standard Fossen 2 s RMSE (m)')
         l2, = ax0.plot(Ts, e_gz, '-o', color='#2563eb', lw=2.0, ms=5.5,
                        label='本文 Gazebo-Matched 模型 2 s RMSE (m)' if zh else 'Proposed Gazebo-Matched 2 s RMSE (m)')
@@ -371,22 +378,31 @@ def plot_fig6_hydro_and_timing(out_dir, lang):
         ax0.set_title('(a) 20–250 N 推力区间 3-DOF 预测误差与俯仰耦合实测' if zh
                       else '(a) 3-DOF Hydrodynamic Fidelity & Pitch Response (20–250 N)')
 
-    # (b) 4-scenario timing breakdown
+    # (b) 4-scenario timing breakdown (prefer local desktop/onboard x86 CPU replay if measured)
+    desk_p = RESULTS / 'desktop_timing_s1_s4.json'
+    desk = json.loads(desk_p.read_text())['scenarios'] if desk_p.exists() else {}
     scen_files = [
-        ('S1_proposed.json', 'S1: 单桥孔\n斜向进孔' if zh else 'S1: Single\nBridge Span'),
-        ('S2_proposed.json', 'S2: 双桥墩\n连续S弯' if zh else 'S2: Dual-Span\nS-Curve'),
-        ('S3_ablation_full_proposed.json', 'S3: 桥区多船\n动态会遇' if zh else 'S3: Multi-Vessel\nCOLREGs'),
-        ('S4_proposed_current.json', 'S4: 三船复合\n+横流扰动' if zh else 'S4: 3 Vessels\n+ Cross-Current'),
+        ('S1', 'S1_proposed.json', 'S1: 单桥孔\n斜向进孔' if zh else 'S1: Single\nBridge Span'),
+        ('S2', 'S2_proposed.json', 'S2: 双桥墩\n连续S弯' if zh else 'S2: Dual-Span\nS-Curve'),
+        ('S3', 'S3_ablation_full_proposed.json', 'S3: 桥区多船\n动态会遇' if zh else 'S3: Multi-Vessel\nCOLREGs'),
+        ('S4', 'S4_proposed_current.json', 'S4: 三船复合\n+横流扰动' if zh else 'S4: 3 Vessels\n+ Cross-Current'),
     ]
     labels, perc_ms, ctrl_ms, p95_ms = [], [], [], []
-    for fn, lbl in scen_files:
-        p = RESULTS / fn
-        if p.exists():
-            d = json.loads(p.read_text())
+    for key, fn, lbl in scen_files:
+        if key in desk:
+            d = desk[key]
             labels.append(lbl)
             perc_ms.append(d['mean_perc_ms'])
             ctrl_ms.append(d['mean_ctrl_ms'])
             p95_ms.append(d['p95_total_ms'])
+        else:
+            p = RESULTS / fn
+            if p.exists():
+                d = json.loads(p.read_text())
+                labels.append(lbl)
+                perc_ms.append(d['mean_perc_ms'])
+                ctrl_ms.append(d['mean_ctrl_ms'])
+                p95_ms.append(d['p95_total_ms'])
     if labels:
         x = np.arange(len(labels))
         w = 0.45
@@ -399,7 +415,8 @@ def plot_fig6_hydro_and_timing(out_dir, lang):
                     label='10 Hz 控制周期上限 (100 ms)' if zh else '10 Hz Real-Time Budget (100 ms)')
         ax1.set_xticks(x)
         ax1.set_xticklabels(labels)
-        ax1.set_ylim(0, 118)
+        top_y = max(118.0, max(p95_ms) * 1.18) if p95_ms else 118.0
+        ax1.set_ylim(0, top_y)
         ax1.set_ylabel('单步计算耗时 (ms)' if zh else 'Per-Step Computation Time (ms)')
         ax1.set_title('(b) 四类桥区场景实时计算耗时分解' if zh else '(b) Real-Time Computation Breakdown Across Scenarios')
         ax1.legend(loc='upper left', framealpha=0.92, fontsize=7.8)
